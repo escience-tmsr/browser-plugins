@@ -9,7 +9,7 @@ const ERROR_MISSING_DOI = "Please enter a DOI.";
 const LOG_PREFIX = "[default-extension]";
 const STATUS_LINE_ID = "statusLineId";
 
-// called when popup opens, from line 79
+// called when popup opens, from bottom of file
 function initPopup() {
   document.getElementById(START_BUTTON_ID).addEventListener("click", startJobFromPopup);
   document.getElementById(SAVE_LOG_BUTTON_ID).addEventListener("click", saveLogFile);

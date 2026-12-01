@@ -1,9 +1,9 @@
 const {
   CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON,
-  armCapture, armCaptureAndNavigate, armCaptureOnly, failCapture, isAttachmentResponse, isCapturingPdfInTab,
-  isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
-  recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, sanitizeDoi, saveLog, sendProgressUpdate,
-  startJob, startPageLoadWatch, storeDetailsInSessionData,
+  armCapture, armCaptureAndNavigate, armCaptureOnly, isAttachmentResponse, isCapturingPdfInTab, isPaywallUrl,
+  isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture, recordCaptureFailure,
+  recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi, saveLog,
+  sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
 } = require("../src/background.functions");
 const {
   STATUS_SUCCESS, STATUS_NOT_FOUND, STATUS_ACCESS_ERROR, STATUS_SKIPPED, STATUS_PENDING,
@@ -17,7 +17,9 @@ const DOI_URL = "https://doi.org/" + DOI;
 const TAB_ID = 123;
 const PROGRESS_TABLE_HTML = "<table></table>";
 
-const pdfFilename = makePdfFilename;
+const PDF_FILENAME = "10.1234_doi.pdf";
+const OTHER_SESSION = { doi: "10.1234/other", pageCounter: 3 };
+const OTHER_PDF_FILENAME = "10.1234_other.pdf";
 
 function mockOtherBackgroundScripts() {
   global.self = {
@@ -38,7 +40,7 @@ function resetBackgroundState() {
   global.pageLoadTimeoutId = null;
 }
 
-function expectCaptureFailureReported(failureReasonPattern) {
+function expectPdfDownloadFailureReported(failureReasonPattern) {
   expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching(`^❌ PDF download failed: ${failureReasonPattern}`), true);
 }
 
@@ -55,22 +57,391 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-describe("sanitizeDoi", () => {
-  test("removes non-essential characters from DOI", () => {
-    expect(sanitizeDoi("doi: https://doi.org/10.1613/jair.1.20161"))
-      .toBe("10.1613/jair.1.20161");
+// a comment before a check or a mock gives the path of calls from the tested function to the checked or mocked call
+describe("startJob", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    // startJobForDoi / openDoiPageInBackgroundTab
+    global.browser.tabs = { create: jest.fn().mockResolvedValue({ id: TAB_ID }) };
+    // startJobForDoi / openDoiPageInBackgroundTab / storeJobForTab
+    global.browser.storage = { local: { set: jest.fn().mockResolvedValue(undefined) } };
   });
 
-  test("strips doi.org prefix", () => {
-    expect(sanitizeDoi("https://doi.org/10.1613/jair.1.20161"))
-      .toBe("10.1613/jair.1.20161");
+  test("opens the DOI page and stores the job for its tab", async () => {
+    await startJob(DOI);
+    // startJobForDoi / openDoiPageInBackgroundTab / storeJobForTab
+    const [storedValues] = browser.storage.local.set.mock.calls[0];
+    expect(storedValues.job).toEqual(expect.objectContaining({ url: DOI_URL, doi: DOI, tabId: TAB_ID }));
+    // startJobForDoi / openDoiPageInBackgroundTab
+    expect(browser.tabs.create).toHaveBeenCalledWith(expect.objectContaining({ url: DOI_URL }));
+  });
+
+  test("opens the status tab and keeps it in view", async () => {
+    await startJob(DOI);
+    // startJobForDoi / showStatusTable
+    expect(self.openOrFocusStatusTab).toHaveBeenCalledTimes(1);
+    // startJobForDoi / openDoiPageInBackgroundTab
+    expect(browser.tabs.create).toHaveBeenCalledWith(expect.objectContaining({ active: false }));
+  });
+
+  test("still starts the job when the status tab cannot be opened", async () => {
+    // startJobForDoi / showStatusTable
+    self.openOrFocusStatusTab.mockRejectedValue(new Error("no tabs"));
+    await startJob(DOI);
+    await Promise.resolve();  // let the rejection handler run
+    // startJobForDoi / openDoiPageInBackgroundTab
+    expect(browser.tabs.create).toHaveBeenCalledWith(expect.objectContaining({ url: DOI_URL }));
+    // startJobForDoi / openDoiPageInBackgroundTab / storeJobForTab
+    expect(browser.storage.local.set).toHaveBeenCalledTimes(1);
+    // startJobForDoi / showStatusTable
+    expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("^Could not open status table"), true);
+  });
+
+  test("reports an error without a message by its value", async () => {
+    // startJobForDoi / openDoiPageInBackgroundTab
+    browser.tabs.create.mockRejectedValue("no tab created");
+    await startJob(DOI);
+    // startJobForDoi / openDoiPageInBackgroundTab
+    expect(self.reportStatus).toHaveBeenCalledWith("Could not start job: no tab created", true);
+  });
+
+  test("rejects a DOI that has no valid characters without opening a tab", async () => {
+    // rejectInvalidDoi
+    await expect(startJob("???")).rejects.toThrow('Invalid DOI: "???"');
+    expect(self.reportStatus).toHaveBeenCalledWith('Could not start job: Invalid DOI: "???"', true);
+    // startJobForDoi / openDoiPageInBackgroundTab
+    expect(browser.tabs.create).not.toHaveBeenCalled();
+    // startJobForDoi / startPageLoadWatch / recordProgressStage
+    expect(self.recordStage).not.toHaveBeenCalled();
+  });
+
+  test("shows a placeholder row for the DOI page", async () => {
+    await startJob(DOI);
+    // startJobForDoi / startPageLoadWatch / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(
+      DOI, 1, STAGE_PUBLISHER_PAGE, `${STATUS_PENDING}: ${PAGE_LOAD_PENDING_REASON}`, DOI_URL);
+  });
+
+  test("starts counting pages from zero again", async () => {
+    global.jobPageCounter = 3;
+    await startJob(DOI);
+    // startJobForDoi
+    expect(global.jobPageCounter).toBe(0);
+  });
+
+  test("reports a job that cannot be stored", async () => {
+    // startJobForDoi / openDoiPageInBackgroundTab / storeJobForTab
+    global.browser.storage.local.set = jest.fn().mockImplementation(() => {
+      throw new Error("something went wrong!");
+    });
+    await startJob(DOI);
+    // startJobForDoi / openDoiPageInBackgroundTab
+    expect(self.reportStatus).toHaveBeenCalledWith("Could not start job: something went wrong!", true);
   });
 });
 
-describe("replaceSlashes", () => {
-  test("replaces slashes in a DOI by underscores", () => {
-    expect(replaceSlashes("10.1613/jair.1.20161"))
-      .toBe("10.1613_jair.1.20161");
+describe("sanitizeDoi", () => {
+  const MAX_DOI_LENGTH = 100;
+
+  test("strips a doi: prefix", () => {
+    expect(sanitizeDoi("doi:10.1613/jair.1.20161"))
+      .toBe("10.1613/jair.1.20161");
+  });
+
+  test("strips a doi.org url prefix", () => {
+    expect(sanitizeDoi("https://doi.org/10.1613/jair.1.20161"))
+      .toBe("10.1613/jair.1.20161");
+  });
+
+  test("replaces other characters by single underscores", () => {
+    expect(sanitizeDoi("10.1234/a <b>"))
+      .toBe("10.1234/a_b");
+  });
+
+  test("removes surrounding whitespace", () => {
+    expect(sanitizeDoi(" 10.1234/abc "))
+      .toBe("10.1234/abc");
+  });
+
+  test("limits the length", () => {
+    expect(sanitizeDoi("10.1234/" + "a".repeat(200)))
+      .toHaveLength(MAX_DOI_LENGTH);
+  });
+});
+
+describe("startPageLoadWatch", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  test("shows page 1 as pending until it is confirmed", () => {
+    startPageLoadWatch(DOI, DOI_URL);
+    // recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(
+      DOI, 1, STAGE_PUBLISHER_PAGE, `${STATUS_PENDING}: ${PAGE_LOAD_PENDING_REASON}`, DOI_URL);
+    // recordProgressStage / sendProgressUpdate
+    expect(browser.runtime.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  test("marks page 1 as failed when it is not confirmed in time", () => {
+    startPageLoadWatch(DOI, DOI_URL);
+    jest.advanceTimersByTime(PAGE_LOAD_TIMEOUT_MS);
+    // markPageLoadFailed / recordProgressStage
+    expect(self.recordStage).toHaveBeenLastCalledWith(
+      DOI, 1, STAGE_PUBLISHER_PAGE, `${STATUS_ACCESS_ERROR}: page did not load`, DOI_URL);
+    // recordProgressStage / sendProgressUpdate and markPageLoadFailed / recordProgressStage / sendProgressUpdate
+    expect(browser.runtime.sendMessage).toHaveBeenCalledTimes(2);
+    // markPageLoadFailed
+    expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching(DOI_URL), true);
+  });
+
+  test("cancels the timeout of an earlier job", () => {
+    const OTHER_DOI = "10.1234/other";
+    startPageLoadWatch(OTHER_DOI, "https://doi.org/" + OTHER_DOI);
+    startPageLoadWatch(DOI, DOI_URL);
+    jest.runAllTimers();
+    // markPageLoadFailed / recordProgressStage
+    expect(self.recordStage).not.toHaveBeenCalledWith(
+      OTHER_DOI, 1, STAGE_PUBLISHER_PAGE, expect.stringMatching(`^${STATUS_ACCESS_ERROR}`), expect.anything());
+  });
+});
+
+describe("sendProgressUpdate", () => {
+  test("sends the current table to the status tab", () => {
+    sendProgressUpdate();
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "progress-update", html: PROGRESS_TABLE_HTML });
+  });
+
+  test("ignores a missing status tab", () => {
+    browser.runtime.sendMessage.mockRejectedValue(new Error("no receiver"));
+    expect(() => sendProgressUpdate()).not.toThrow();
+  });
+});
+
+describe("recordContentProgress", () => {
+  const PAGE_URL = "https://publisher.example/article";
+  const PDF_URL = "https://publisher.example/article.pdf";
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  test("a confirmed page load is recorded and cancels the page-load timeout", () => {
+    startPageLoadWatch(DOI, DOI_URL);
+    recordContentProgress({ stage: "page", doi: DOI, url: PAGE_URL });
+    // recordProgressStage
+    expect(self.recordStage).toHaveBeenLastCalledWith(DOI, 1, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    jest.runAllTimers();
+    // startPageLoadWatch / markPageLoadFailed / recordProgressStage, prevented by cancelPageLoadTimeout
+    expect(self.recordStage).not.toHaveBeenCalledWith(
+      DOI, 1, STAGE_PUBLISHER_PAGE, expect.stringMatching(`^${STATUS_ACCESS_ERROR}`), DOI_URL);
+  });
+
+  test("a page load belongs to the page after the ones already captured", () => {
+    global.jobPageCounter = 2;
+    recordContentProgress({ stage: "page", doi: DOI, url: PAGE_URL });
+    // recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, global.jobPageCounter + 1, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+  });
+
+  test("a found link is recorded with its url", () => {
+    recordContentProgress({ stage: "pdf-link", doi: DOI, found: true, url: PDF_URL });
+    // recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PDF_LINK, STATUS_SUCCESS, PDF_URL);
+    // recordProgressStage / sendProgressUpdate
+    expect(browser.runtime.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  test("a found button is recorded without a url", () => {
+    recordContentProgress({ stage: "pdf-link", doi: DOI, found: true, url: null });
+    // recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PDF_LINK, STATUS_SUCCESS, null);
+  });
+
+  test("a missing link is recorded as not found", () => {
+    recordContentProgress({ stage: "pdf-link", doi: DOI, found: false, url: null });
+    // recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PDF_LINK, STATUS_NOT_FOUND, null);
+  });
+
+  test("an unknown stage records nothing", () => {
+    recordContentProgress({ stage: "other", doi: DOI });
+    // recordProgressStage
+    expect(self.recordStage).not.toHaveBeenCalled();
+    // recordProgressStage / sendProgressUpdate
+    expect(browser.runtime.sendMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("armCaptureAndNavigate", () => {
+  test("arms a capture for the expected url and navigates the tab to it", () => {
+    global.browser.tabs = { update: jest.fn() };
+    const expectedUrl = "https://domain/dir";
+    armCaptureAndNavigate(DOI, TAB_ID, expectedUrl);
+    expect(self.reportStatus).toHaveBeenCalledWith(`Entering armCaptureAndNavigate for ${expectedUrl}`);
+    expect(browser.tabs.update).toHaveBeenCalledWith(TAB_ID, { url: expectedUrl });
+    // armCapture
+    expect(global.captureSession).toEqual(expect.objectContaining({ doi: DOI, tabId: TAB_ID, expectedUrl }));
+  });
+});
+
+describe("armCapture", () => {
+  let expectedUrl = "";
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    expectedUrl = "https://domain/dir";
+  });
+
+  test("starts a capture session for the first page", () => {
+    const returnedFileType = armCapture(DOI, TAB_ID, expectedUrl);
+    expect(self.reportStatus).toHaveBeenCalledTimes(1);
+    expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("^Armed capture"));
+    // createCaptureSession
+    expect(global.captureSession).toEqual(expect.objectContaining(
+      { tabId: TAB_ID, doi: DOI, expectedUrl, sawPdf: false, pageCounter: 1 }));
+    // guessTargetType / guessTargetTypeFromUrl
+    expect(returnedFileType).toBe("HTML");
+  });
+
+  test("expects a PDF for a download url", () => {
+    expectedUrl = "download?file=abc.pdf";
+    // guessTargetType / guessTargetTypeFromUrl
+    expect(armCapture(DOI, TAB_ID, expectedUrl)).toBe("PDF");
+  });
+
+  test("has an unknown target type without an expected url", () => {
+    // guessTargetType
+    expect(armCapture(DOI, TAB_ID, null)).toBe("unknown");
+  });
+
+  test("reports a capture without any PDF response when it times out", () => {
+    armCapture(DOI, TAB_ID, expectedUrl);
+    // startCaptureTimeout / handleCaptureTimeout / recordCaptureFailure / reportPdfDownloadFailure
+    expect(countReportedErrors()).toBe(0);
+    jest.runAllTimers();
+    // startCaptureTimeout / handleCaptureTimeout / recordCaptureFailure / reportPdfDownloadFailure
+    expectPdfDownloadFailureReported("No PDF response");
+    // startCaptureTimeout / handleCaptureTimeout / endCaptureSession
+    expect(global.captureSession).toBe(null);
+  });
+
+  test("reports an html page instead of a PDF when it times out", () => {
+    armCapture(DOI, TAB_ID, expectedUrl);
+    global.captureSession.lastMainContentType = "text/html";
+    jest.runAllTimers();
+    // startCaptureTimeout / handleCaptureTimeout / recordCaptureFailure / reportPdfDownloadFailure
+    expectPdfDownloadFailureReported("Received HTML");
+    // startCaptureTimeout / handleCaptureTimeout / endCaptureSession
+    expect(global.captureSession).toBe(null);
+  });
+
+  test("reports an html page with a paywall url as a redirect when it times out", () => {
+    armCapture(DOI, TAB_ID, expectedUrl);
+    global.captureSession.lastMainContentType = "text/html";
+    global.captureSession.lastMainUrl = "https://domain/login";
+    jest.runAllTimers();
+    // startCaptureTimeout / handleCaptureTimeout / recordCaptureFailure / reportPdfDownloadFailure
+    expectPdfDownloadFailureReported("Redirected");
+    // startCaptureTimeout / handleCaptureTimeout / endCaptureSession
+    expect(global.captureSession).toBe(null);
+  });
+
+  test("reports a denied access when it times out", () => {
+    armCapture(DOI, TAB_ID, expectedUrl);
+    global.captureSession.lastMainStatus = 401;
+    jest.runAllTimers();
+    // startCaptureTimeout / handleCaptureTimeout / recordCaptureFailure / reportPdfDownloadFailure
+    expectPdfDownloadFailureReported("Access denied");
+    // startCaptureTimeout / handleCaptureTimeout / endCaptureSession
+    expect(global.captureSession).toBe(null);
+  });
+
+  test("a failed capture is recorded with its status and target url", () => {
+    armCapture(DOI, TAB_ID, expectedUrl);
+    global.captureSession.lastMainStatus = 403;
+    jest.runAllTimers();
+    // startCaptureTimeout / handleCaptureTimeout / recordCaptureFailure / recordCapture / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(
+      DOI, 1, STAGE_PDF_CAPTURE, expect.stringMatching(`^${STATUS_ACCESS_ERROR}: Access denied`), expectedUrl);
+  });
+
+  test("a capture without any PDF response is recorded as not found", () => {
+    armCapture(DOI, TAB_ID, expectedUrl);
+    jest.runAllTimers();
+    // startCaptureTimeout / handleCaptureTimeout / recordCaptureFailure / recordCapture / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(
+      DOI, 1, STAGE_PDF_CAPTURE, expect.stringMatching(`^${STATUS_NOT_FOUND}: No PDF response`), expectedUrl);
+  });
+
+  test("a failed capture without any known url is recorded with an empty url", () => {
+    armCapture(DOI, TAB_ID, null);
+    jest.runAllTimers();
+    // startCaptureTimeout / handleCaptureTimeout / recordCaptureFailure / recordCapture / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(
+      DOI, 1, STAGE_PDF_CAPTURE, expect.stringMatching(`^${STATUS_NOT_FOUND}`), "");
+  });
+
+  test("each capture of a job gets the next page number", () => {
+    armCapture(DOI, TAB_ID, expectedUrl);
+    // createCaptureSession
+    expect(global.captureSession.pageCounter).toBe(1);
+    armCapture(DOI, TAB_ID, expectedUrl);
+    expect(global.jobPageCounter).toBe(2);
+    // createCaptureSession
+    expect(global.captureSession.pageCounter).toBe(2);
+  });
+
+  test("captures after the first one also guess the target type from the url", () => {
+    // guessTargetType / guessTargetTypeFromUrl
+    expect(armCapture(DOI, TAB_ID, expectedUrl)).toBe("HTML");
+    expect(armCapture(DOI, TAB_ID, "download?file=abc.pdf")).toBe("PDF");
+  });
+
+  test("a new capture records the previous page's capture as skipped", () => {
+    const LANDING_URL = "https://domain/landing";
+    armCapture(DOI, TAB_ID, expectedUrl);
+    const previousSession = global.captureSession;
+    previousSession.lastMainUrl = LANDING_URL;
+    armCapture(DOI, TAB_ID, expectedUrl);
+    // closePreviousCapture / recordStoppedCapture / recordCapture / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, previousSession.pageCounter, STAGE_PDF_CAPTURE,
+      `${STATUS_SKIPPED}: capture stopped by new capture on page ${previousSession.pageCounter + 1}`, LANDING_URL);
+  });
+
+  test("a new capture does not overwrite a previous capture that saw a PDF", () => {
+    armCapture(DOI, TAB_ID, expectedUrl);
+    global.captureSession.sawPdf = true;
+    armCapture(DOI, TAB_ID, expectedUrl);
+    // closePreviousCapture / recordStoppedCapture / recordCapture / recordProgressStage
+    expect(self.recordStage).not.toHaveBeenCalled();
+  });
+
+  test("a new capture cancels the previous capture's timeout", () => {
+    armCapture(DOI, TAB_ID, expectedUrl);
+    jest.advanceTimersByTime(CAPTURE_TIMEOUT_MS / 1.5);
+    armCapture(DOI, TAB_ID, expectedUrl);
+    jest.advanceTimersByTime(CAPTURE_TIMEOUT_MS / 1.5);
+    // startCaptureTimeout / handleCaptureTimeout / recordCaptureFailure / reportPdfDownloadFailure
+    expect(countReportedErrors()).toBe(0);
+    // startCaptureTimeout / handleCaptureTimeout / endCaptureSession
+    expect(global.captureSession).not.toBe(null);
+    jest.runAllTimers();
+    // startCaptureTimeout / handleCaptureTimeout / recordCaptureFailure / reportPdfDownloadFailure
+    expect(countReportedErrors()).toBe(1);
+  });
+});
+
+describe("recordCapture", () => {
+  const PDF_URL = "https://domain/a.pdf";
+
+  test("records in the given session's row and pushes the table", () => {
+    recordCapture(STATUS_SUCCESS, PDF_URL, OTHER_SESSION);
+    // recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(
+      OTHER_SESSION.doi, OTHER_SESSION.pageCounter, STAGE_PDF_CAPTURE, STATUS_SUCCESS, PDF_URL);
+    // recordProgressStage / sendProgressUpdate
+    expect(browser.runtime.sendMessage).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -85,9 +456,45 @@ describe("isPaywallUrl", () => {
       .toBe(true);
   });
 
+  test("text with paywall words in upper case", () => {
+    expect(isPaywallUrl("https://domain/SignIn?next=/article"))
+      .toBe(true);
+  });
+
   test("text without paywall words", () => {
     expect(isPaywallUrl("https://domain/no_special_file"))
       .toBe(false);
+  });
+});
+
+describe("recordCaptureFailure", () => {
+  const PDF_URL = "https://domain/a.pdf";
+  const REASON = "paywall";
+
+  test("records the status with its reason and reports the failure", () => {
+    recordCaptureFailure(STATUS_ACCESS_ERROR, REASON, PDF_URL, OTHER_SESSION);
+    // recordCapture / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(
+      OTHER_SESSION.doi, OTHER_SESSION.pageCounter, STAGE_PDF_CAPTURE, `${STATUS_ACCESS_ERROR}: ${REASON}`, PDF_URL);
+    // reportPdfDownloadFailure
+    expectPdfDownloadFailureReported(REASON);
+  });
+});
+
+describe("reportPdfDownloadFailure", () => {
+  test("reports the failure with its reason as an error", () => {
+    reportPdfDownloadFailure("text");
+    expectPdfDownloadFailureReported("text");
+  });
+});
+
+describe("armCaptureOnly", () => {
+  test("arms a capture for the tab without an expected url", async () => {
+    const result = await armCaptureOnly(DOI, TAB_ID);
+    expect(result).toBe(true);
+    expect(self.reportStatus).toHaveBeenCalledWith("Entering armCaptureOnly");
+    // armCapture
+    expect(global.captureSession).toEqual(expect.objectContaining({ doi: DOI, tabId: TAB_ID, expectedUrl: null }));
   });
 });
 
@@ -108,21 +515,6 @@ describe("isCapturingPdfInTab", () => {
   });
 });
 
-describe("isPdfResponse", () => {
-  test("is not a pdf response without headers", () => {
-    expect(isPdfResponse({ responseHeaders: null }))
-      .toBe(false);
-  });
-
-  test("is a pdf response with a pdf content type", () => {
-    expect(isPdfResponse({
-           responseHeaders: [ { name: "Content-type",
-                                value: "application/pdf" } ]
-           }))
-      .toBe(true);
-  });
-});
-
 describe("storeDetailsInSessionData", () => {
   const responseDetails = {
     type: "main_frame",
@@ -136,6 +528,7 @@ describe("storeDetailsInSessionData", () => {
     storeDetailsInSessionData(sessionData, responseDetails);
     expect(sessionData.lastMainUrl).toBe(responseDetails.url);
     expect(sessionData.lastMainStatus).toBe(responseDetails.statusCode);
+    // readHeaderValue
     expect(sessionData.lastMainContentType).toBe("content-type");
   });
 
@@ -143,6 +536,21 @@ describe("storeDetailsInSessionData", () => {
     const sessionData = {};
     storeDetailsInSessionData(sessionData, { ...responseDetails, type: "image" });
     expect(sessionData).toEqual({});
+  });
+});
+
+describe("isPdfResponse", () => {
+  test("is not a pdf response without headers", () => {
+    expect(isPdfResponse({ responseHeaders: null }))
+      .toBe(false);
+  });
+
+  test("is a pdf response with a pdf content type", () => {
+    expect(isPdfResponse({
+           responseHeaders: [ { name: "Content-type",
+                                value: "application/pdf" } ]
+           }))
+      .toBe(true);
   });
 });
 
@@ -171,6 +579,7 @@ describe("processIncomingPdfData", () => {
       write: jest.fn(),
     };
     global.browser.webRequest = { filterResponseData: jest.fn().mockReturnValue(fakeFilter) };
+    // savePdfChunks / downloadAsFile
     global.browser.downloads = { download: jest.fn().mockResolvedValue(123) };
     global.URL = { createObjectURL: jest.fn().mockReturnValue("blob:fake"), revokeObjectURL: jest.fn() };
   });
@@ -189,43 +598,52 @@ describe("processIncomingPdfData", () => {
     expect(fakeFilter.write).toHaveBeenCalledTimes(2);
     expect(fakeFilter.write).toHaveBeenNthCalledWith(1, chunk1);
     expect(fakeFilter.write).toHaveBeenNthCalledWith(2, chunk2);
+    // savePdfChunks
     expect(fakeFilter.disconnect).toHaveBeenCalled();
+    // savePdfChunks / downloadAsFile
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
     expect(browser.downloads.download).toHaveBeenCalledWith({
       url: "blob:fake",
       filename: "10.1234_foo.bar.pdf",
       saveAs: false,
     });
+    // savePdfChunks / failPdfDownload / reportPdfDownloadFailure
     expect(self.reportStatus).not.toHaveBeenCalled();
   });
 
   test("a download that throws is reported as a failed capture", async () => {
     global.captureSession = { doi: DOI, pageCounter: 1 };
+    // savePdfChunks / downloadAsFile
     global.browser.downloads.download = jest.fn().mockImplementation(() => {
       throw new Error("something went wrong!");
     });
     processIncomingPdfData(global.captureSession, { requestId: "req-4" });
     await fakeFilter.onstop();
-    expectCaptureFailureReported("Saving PDF failed: something went wrong!");
+    // savePdfChunks / failPdfDownload / reportPdfDownloadFailure
+    expectPdfDownloadFailureReported("Saving PDF failed: something went wrong!");
   });
 
   test("a failed save is recorded in the download stage of the capture's row", async () => {
     const SAVE_SESSION = { doi: DOI, pageCounter: 2 };
     const SAVE_ERROR = "disk full";
     global.captureSession = SAVE_SESSION;
+    // savePdfChunks / downloadAsFile
     global.browser.downloads.download = jest.fn().mockRejectedValue(new Error(SAVE_ERROR));
     processIncomingPdfData(global.captureSession, { requestId: "req-5" });
     global.captureSession = null;  // a later event may already have ended the session
     await fakeFilter.onstop();
+    // savePdfChunks / failPdfDownload / recordDownload / recordProgressStage
     expect(self.recordStage).toHaveBeenCalledWith(DOI, SAVE_SESSION.pageCounter, STAGE_PDF_DOWNLOAD,
-      `${STATUS_ACCESS_ERROR}: Saving PDF failed: ${SAVE_ERROR}`, pdfFilename(DOI));
+      `${STATUS_ACCESS_ERROR}: Saving PDF failed: ${SAVE_ERROR}`, PDF_FILENAME);
   });
 
   test("a failed save ends the capture", async () => {
     global.captureSession = { doi: DOI, pageCounter: 1 };
+    // savePdfChunks / downloadAsFile
     global.browser.downloads.download = jest.fn().mockRejectedValue(new Error("disk full"));
     processIncomingPdfData(global.captureSession, { requestId: "req-6" });
     await fakeFilter.onstop();
+    // savePdfChunks / failPdfDownload / endCaptureSession
     expect(global.captureSession).toBe(null);
   });
 
@@ -237,9 +655,12 @@ describe("processIncomingPdfData", () => {
     fakeFilter.error = TRANSFER_ERROR;
     fakeFilter.onerror();
     const transferReason = `PDF transfer stopped: ${TRANSFER_ERROR}`;
+    // failBrokenTransfer / failPdfDownload / recordDownload / recordProgressStage
     expect(self.recordStage).toHaveBeenCalledWith(DOI, TRANSFER_SESSION.pageCounter, STAGE_PDF_DOWNLOAD,
-      `${STATUS_ACCESS_ERROR}: ${transferReason}`, pdfFilename(DOI));
-    expectCaptureFailureReported(transferReason);
+      `${STATUS_ACCESS_ERROR}: ${transferReason}`, PDF_FILENAME);
+    // failBrokenTransfer / failPdfDownload / reportPdfDownloadFailure
+    expectPdfDownloadFailureReported(transferReason);
+    // failBrokenTransfer / failPdfDownload / endCaptureSession
     expect(global.captureSession).toBe(null);
   });
 
@@ -248,7 +669,9 @@ describe("processIncomingPdfData", () => {
     processIncomingPdfData(global.captureSession, { requestId: "req-8" });
     global.captureSession = null;  // e.g. already ended by a capture timeout
     fakeFilter.onerror();
+    // failBrokenTransfer / failPdfDownload / recordDownload / recordProgressStage
     expect(self.recordStage).not.toHaveBeenCalled();
+    // failBrokenTransfer / failPdfDownload / reportPdfDownloadFailure
     expect(self.reportStatus).not.toHaveBeenCalled();
   });
 
@@ -258,13 +681,40 @@ describe("processIncomingPdfData", () => {
     const newerSession = { doi: DOI, pageCounter: 2 };
     global.captureSession = newerSession;
     fakeFilter.onerror();
+    // failBrokenTransfer / failPdfDownload / endCaptureSession
     expect(global.captureSession).toBe(newerSession);
+    // failBrokenTransfer / failPdfDownload / recordDownload / recordProgressStage
     expect(self.recordStage).not.toHaveBeenCalled();
   });
 });
 
+describe("makePdfFilename", () => {
+  test("makes a file name from the DOI with underscores instead of slashes", () => {
+    expect(makePdfFilename(DOI))
+      .toBe(PDF_FILENAME);
+  });
+});
+
+describe("replaceSlashes", () => {
+  test("replaces slashes in a DOI by underscores", () => {
+    expect(replaceSlashes("10.1613/jair.1.20161"))
+      .toBe("10.1613_jair.1.20161");
+  });
+});
+
+describe("recordDownload", () => {
+  test("records in the given session's row and pushes the table", () => {
+    recordDownload(STATUS_SUCCESS, OTHER_PDF_FILENAME, OTHER_SESSION);
+    // recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(
+      OTHER_SESSION.doi, OTHER_SESSION.pageCounter, STAGE_PDF_DOWNLOAD, STATUS_SUCCESS, OTHER_PDF_FILENAME);
+    // recordProgressStage / sendProgressUpdate
+    expect(browser.runtime.sendMessage).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("processDownloadChange", () => {
-  const SAVED_PATH = "/home/user/Downloads/" + pdfFilename(DOI);
+  const SAVED_PATH = "/home/user/Downloads/" + PDF_FILENAME;
   const PDF_URL = "https://publisher.example/article.pdf";
   const DOWNLOAD_ID = 42;
   const CANCELLED = "USER_CANCELED";
@@ -285,9 +735,12 @@ describe("processDownloadChange", () => {
   test("a completed download is recorded, logged, and ends the capture", async () => {
     await processDownloadChange(stateChange("complete"));
     expect(browser.downloads.search).toHaveBeenCalledWith({ id: DOWNLOAD_ID });
-    expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PDF_DOWNLOAD, STATUS_SUCCESS, pdfFilename(DOI));
+    // recordFinishedDownload / recordDownloadOutcome / recordCompletedDownload / recordDownload / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PDF_DOWNLOAD, STATUS_SUCCESS, PDF_FILENAME);
+    // recordFinishedDownload / recordDownloadOutcome / recordCompletedDownload
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching(SAVED_PATH));
     expect(global.downloadLog).toBe(`${DOI},${SAVED_PATH}\n`);
+    // recordFinishedDownload / endCaptureSession
     expect(global.captureSession).toBe(null);
   });
 
@@ -295,27 +748,35 @@ describe("processDownloadChange", () => {
     browser.downloads.search.mockResolvedValue([downloadItem({ error: CANCELLED })]);
     await processDownloadChange(stateChange("interrupted"));
     const interruptReason = `Download interrupted (${CANCELLED})`;
+    // recordFinishedDownload / recordDownloadOutcome / recordInterruptedDownload / recordDownload / recordProgressStage
     expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PDF_DOWNLOAD,
-      `${STATUS_ACCESS_ERROR}: ${interruptReason}`, pdfFilename(DOI));
-    expectCaptureFailureReported(`Download interrupted \\(${CANCELLED}\\)`);
+      `${STATUS_ACCESS_ERROR}: ${interruptReason}`, PDF_FILENAME);
+    // recordFinishedDownload / recordDownloadOutcome / recordInterruptedDownload / reportPdfDownloadFailure
+    expectPdfDownloadFailureReported(`Download interrupted \\(${CANCELLED}\\)`);
+    // recordFinishedDownload / recordDownloadOutcome / recordCompletedDownload
     expect(global.downloadLog).toBe("");
+    // recordFinishedDownload / endCaptureSession
     expect(global.captureSession).toBe(null);
   });
 
   test("the reason is taken from the change when the download item has none", async () => {
     await processDownloadChange({ ...stateChange("interrupted"), error: { current: CANCELLED } });
-    expectCaptureFailureReported(`Download interrupted \\(${CANCELLED}\\)`);
+    // recordFinishedDownload / recordDownloadOutcome / recordInterruptedDownload / reportPdfDownloadFailure
+    expectPdfDownloadFailureReported(`Download interrupted \\(${CANCELLED}\\)`);
   });
 
   test("an interrupted download without any reason is recorded with an unknown reason", async () => {
     await processDownloadChange(stateChange("interrupted"));
-    expectCaptureFailureReported("Download interrupted \\(unknown reason\\)");
+    // recordFinishedDownload / recordDownloadOutcome / recordInterruptedDownload / reportPdfDownloadFailure
+    expectPdfDownloadFailureReported("Download interrupted \\(unknown reason\\)");
   });
 
   test("an interrupted download of the captured address counts even without a PDF type or name", async () => {
     browser.downloads.search.mockResolvedValue([downloadItem({ mime: "", filename: "", error: CANCELLED })]);
     await processDownloadChange(stateChange("interrupted"));
+    // recordFinishedDownload / recordDownloadOutcome / recordInterruptedDownload / reportPdfDownloadFailure
     expect(countReportedErrors()).toBe(1);
+    // recordFinishedDownload / endCaptureSession
     expect(global.captureSession).toBe(null);
   });
 
@@ -328,7 +789,9 @@ describe("processDownloadChange", () => {
   test("a download without an active capture is ignored", async () => {
     global.captureSession = null;
     await processDownloadChange(stateChange("complete"));
+    // recordFinishedDownload / recordDownloadOutcome / recordCompletedDownload / recordDownload / recordProgressStage
     expect(self.recordStage).not.toHaveBeenCalled();
+    // recordFinishedDownload / recordDownloadOutcome / recordCompletedDownload
     expect(global.downloadLog).toBe("");
   });
 
@@ -336,337 +799,10 @@ describe("processDownloadChange", () => {
     browser.downloads.search.mockResolvedValue([
       downloadItem({ mime: "text/csv", filename: "downloaded_pdfs.csv", url: "blob:other" })]);
     await processDownloadChange(stateChange("complete"));
+    // recordFinishedDownload / recordDownloadOutcome / recordCompletedDownload / recordDownload / recordProgressStage
     expect(self.recordStage).not.toHaveBeenCalled();
+    // recordFinishedDownload / endCaptureSession
     expect(global.captureSession).not.toBe(null);
-  });
-});
-
-describe("startJob", () => {
-  beforeEach(() => {
-    jest.useFakeTimers();
-    global.browser.tabs = { create: jest.fn().mockResolvedValue({ id: TAB_ID }) };
-    global.browser.storage = { local: { set: jest.fn().mockResolvedValue(undefined) } };
-  });
-
-  test("opens the DOI page and stores the job for its tab", async () => {
-    await startJob(DOI);
-    const [ storedValues ] = browser.storage.local.set.mock.calls[0];
-    expect(storedValues.job).toEqual(expect.objectContaining({ url: DOI_URL, doi: DOI, tabId: TAB_ID }));
-    expect(browser.tabs.create).toHaveBeenCalledWith({ url: DOI_URL, active: false });
-  });
-
-  test("opens the status tab and keeps it in view", async () => {
-    await startJob(DOI);
-    expect(self.openOrFocusStatusTab).toHaveBeenCalledTimes(1);
-    expect(browser.tabs.create).toHaveBeenCalledWith(expect.objectContaining({ active: false }));
-  });
-
-  test("still starts the job when the status tab cannot be opened", async () => {
-    self.openOrFocusStatusTab.mockRejectedValue(new Error("no tabs"));
-    await startJob(DOI);
-    await Promise.resolve();  // let the rejection handler run
-    expect(browser.tabs.create).toHaveBeenCalledWith({ url: DOI_URL, active: false });
-    expect(browser.storage.local.set).toHaveBeenCalledTimes(1);
-    expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("^Could not open status table"), true);
-  });
-
-  test("reports an error without a message by its value", async () => {
-    browser.tabs.create.mockRejectedValue("no tab created");
-    await startJob(DOI);
-    expect(self.reportStatus).toHaveBeenCalledWith("Could not start job: no tab created", true);
-  });
-
-  test("rejects a DOI that has no valid characters without opening a tab", async () => {
-    await expect(startJob("???")).rejects.toThrow('Invalid DOI: "???"');
-    expect(self.reportStatus).toHaveBeenCalledWith('Could not start job: Invalid DOI: "???"', true);
-    expect(browser.tabs.create).not.toHaveBeenCalled();
-    expect(self.recordStage).not.toHaveBeenCalled();
-  });
-
-  test("shows a placeholder row for the DOI page", async () => {
-    await startJob(DOI);
-    expect(self.recordStage).toHaveBeenCalledWith(
-      DOI, 1, STAGE_PUBLISHER_PAGE, `${STATUS_PENDING}: ${PAGE_LOAD_PENDING_REASON}`, DOI_URL);
-  });
-
-  test("starts counting pages from zero again", async () => {
-    global.jobPageCounter = 3;
-    await startJob(DOI);
-    expect(global.jobPageCounter).toBe(0);
-  });
-
-  test("reports a job that cannot be stored", async () => {
-    global.browser.storage.local.set = jest.fn().mockImplementation(() => {
-      throw new Error("something went wrong!");
-    });
-    await startJob(DOI);
-    expect(self.reportStatus).toHaveBeenCalledWith("Could not start job: something went wrong!", true);
-  });
-});
-
-describe("armCaptureOnly", () => {
-  test("arms a capture for the tab without an expected url", async () => {
-    const result = await armCaptureOnly(DOI, TAB_ID);
-    expect(result).toBe(true);
-    expect(self.reportStatus).toHaveBeenCalledWith("Entering armCaptureOnly");
-    expect(global.captureSession).toEqual(expect.objectContaining({ doi: DOI, tabId: TAB_ID, expectedUrl: null }));
-  });
-});
-
-describe("armCaptureAndNavigate", () => {
-  test("arms a capture for the expected url and navigates the tab to it", () => {
-    global.browser.tabs = { update: jest.fn() };
-    const expectedUrl = "https://domain/dir";
-    armCaptureAndNavigate(DOI, TAB_ID, expectedUrl);
-    expect(self.reportStatus).toHaveBeenCalledWith(`Entering armCaptureAndNavigate for ${expectedUrl}`);
-    expect(global.captureSession).toEqual(expect.objectContaining({ doi: DOI, tabId: TAB_ID, expectedUrl }));
-    expect(browser.tabs.update).toHaveBeenCalledWith(TAB_ID, { url: expectedUrl });
-  });
-});
-
-describe("armCapture", () => {
-  let expectedUrl = "";
-
-  beforeEach(() => {
-    jest.useFakeTimers();
-    expectedUrl = "https://domain/dir";
-  });
-
-  test("starts a capture session for the first page", () => {
-    const returnedFileType = armCapture(DOI, TAB_ID, expectedUrl);
-    expect(global.captureSession).toEqual(expect.objectContaining(
-      { tabId: TAB_ID, doi: DOI, expectedUrl, sawPdf: false, pageCounter: 1 }));
-    expect(returnedFileType).toBe("HTML");
-    expect(self.reportStatus).toHaveBeenCalledTimes(1);
-    expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("^Armed capture"));
-  });
-
-  test("expects a PDF for a download url", () => {
-    expectedUrl = "download?file=abc.pdf";
-    expect(armCapture(DOI, TAB_ID, expectedUrl)).toBe("PDF");
-  });
-
-  test("has an unknown target type without an expected url", () => {
-    expect(armCapture(DOI, TAB_ID, null)).toBe("unknown");
-  });
-
-  test("reports a capture without any PDF response when it times out", () => {
-    armCapture(DOI, TAB_ID, expectedUrl);
-    expect(countReportedErrors()).toBe(0);
-    jest.runAllTimers();
-    expectCaptureFailureReported("No PDF response");
-    expect(global.captureSession).toBe(null);
-  });
-
-  test("reports an html page instead of a PDF when it times out", () => {
-    armCapture(DOI, TAB_ID, expectedUrl);
-    global.captureSession.lastMainContentType = "text/html";
-    jest.runAllTimers();
-    expectCaptureFailureReported("Received HTML");
-    expect(global.captureSession).toBe(null);
-  });
-
-  test("reports an html page with a paywall url as a redirect when it times out", () => {
-    armCapture(DOI, TAB_ID, expectedUrl);
-    global.captureSession.lastMainContentType = "text/html";
-    global.captureSession.lastMainUrl = "https://domain/login";
-    jest.runAllTimers();
-    expectCaptureFailureReported("Redirected");
-    expect(global.captureSession).toBe(null);
-  });
-
-  test("reports a denied access when it times out", () => {
-    armCapture(DOI, TAB_ID, expectedUrl);
-    global.captureSession.lastMainStatus = 401;
-    jest.runAllTimers();
-    expectCaptureFailureReported("Access denied");
-    expect(global.captureSession).toBe(null);
-  });
-
-  test("a failed capture is recorded with its status and target url", () => {
-    armCapture(DOI, TAB_ID, expectedUrl);
-    global.captureSession.lastMainStatus = 403;
-    jest.runAllTimers();
-    expect(self.recordStage).toHaveBeenCalledWith(
-      DOI, 1, STAGE_PDF_CAPTURE, expect.stringMatching(`^${STATUS_ACCESS_ERROR}: Access denied`), expectedUrl);
-  });
-
-  test("a capture without any PDF response is recorded as not found", () => {
-    armCapture(DOI, TAB_ID, expectedUrl);
-    jest.runAllTimers();
-    expect(self.recordStage).toHaveBeenCalledWith(
-      DOI, 1, STAGE_PDF_CAPTURE, expect.stringMatching(`^${STATUS_NOT_FOUND}: No PDF response`), expectedUrl);
-  });
-
-  test("a failed capture without any known url is recorded with an empty url", () => {
-    armCapture(DOI, TAB_ID, null);
-    jest.runAllTimers();
-    expect(self.recordStage).toHaveBeenCalledWith(
-      DOI, 1, STAGE_PDF_CAPTURE, expect.stringMatching(`^${STATUS_NOT_FOUND}`), "");
-  });
-
-  test("a timeout after a PDF was seen records no failure", () => {
-    armCapture(DOI, TAB_ID, expectedUrl);
-    global.captureSession.sawPdf = true;
-    jest.runAllTimers();
-    expect(countReportedErrors()).toBe(0);
-    expect(self.recordStage).not.toHaveBeenCalled();
-    expect(global.captureSession).not.toBe(null);
-  });
-
-  test("each capture of a job gets the next page number", () => {
-    armCapture(DOI, TAB_ID, expectedUrl);
-    expect(global.captureSession.pageCounter).toBe(1);
-    armCapture(DOI, TAB_ID, expectedUrl);
-    expect(global.captureSession.pageCounter).toBe(2);
-    expect(global.jobPageCounter).toBe(2);
-  });
-
-  test("captures after the first one have an unknown target type", () => {
-    expect(armCapture(DOI, TAB_ID, expectedUrl)).toBe("HTML");
-    expect(armCapture(DOI, TAB_ID, expectedUrl)).toBe("unknown");
-  });
-
-  test("a new capture records the previous page's capture as skipped", () => {
-    const LANDING_URL = "https://domain/landing";
-    armCapture(DOI, TAB_ID, expectedUrl);
-    const previousSession = global.captureSession;
-    previousSession.lastMainUrl = LANDING_URL;
-    armCapture(DOI, TAB_ID, expectedUrl);
-    expect(self.recordStage).toHaveBeenCalledWith(DOI, previousSession.pageCounter, STAGE_PDF_CAPTURE,
-      `${STATUS_SKIPPED}: capture stopped by new capture on page ${previousSession.pageCounter + 1}`, LANDING_URL);
-  });
-
-  test("a new capture does not overwrite a previous capture that saw a PDF", () => {
-    armCapture(DOI, TAB_ID, expectedUrl);
-    global.captureSession.sawPdf = true;
-    armCapture(DOI, TAB_ID, expectedUrl);
-    expect(self.recordStage).not.toHaveBeenCalled();
-  });
-
-  test("a new capture cancels the previous capture's timeout", () => {
-    armCapture(DOI, TAB_ID, expectedUrl);
-    jest.advanceTimersByTime(CAPTURE_TIMEOUT_MS / 2);
-    armCapture(DOI, TAB_ID, expectedUrl);
-    jest.advanceTimersByTime(CAPTURE_TIMEOUT_MS / 2);
-    expect(countReportedErrors()).toBe(0);
-    expect(global.captureSession).not.toBe(null);
-    jest.runAllTimers();
-    expect(countReportedErrors()).toBe(1);
-  });
-});
-
-describe("recording functions", () => {
-  const otherSession = { doi: "10.1234/other", pageCounter: 3 };
-  const PDF_URL = "https://domain/a.pdf";
-  const REASON = "paywall";
-
-  test("sendProgressUpdate sends the current table to the status tab", () => {
-    sendProgressUpdate();
-    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "progress-update", html: PROGRESS_TABLE_HTML });
-  });
-
-  test("sendProgressUpdate ignores a missing status tab", () => {
-    browser.runtime.sendMessage.mockRejectedValue(new Error("no receiver"));
-    expect(() => sendProgressUpdate()).not.toThrow();
-  });
-
-  test("recordCapture records in the given session's row and pushes the table", () => {
-    recordCapture(STATUS_SUCCESS, PDF_URL, otherSession);
-    expect(self.recordStage).toHaveBeenCalledWith(
-      otherSession.doi, otherSession.pageCounter, STAGE_PDF_CAPTURE, STATUS_SUCCESS, PDF_URL);
-    expect(browser.runtime.sendMessage).toHaveBeenCalledTimes(1);
-  });
-
-  test("recordDownload records in the given session's row and pushes the table", () => {
-    recordDownload(STATUS_SUCCESS, pdfFilename(otherSession.doi), otherSession);
-    expect(self.recordStage).toHaveBeenCalledWith(
-      otherSession.doi, otherSession.pageCounter, STAGE_PDF_DOWNLOAD, STATUS_SUCCESS, pdfFilename(otherSession.doi));
-    expect(browser.runtime.sendMessage).toHaveBeenCalledTimes(1);
-  });
-
-  test("recordCaptureFailure records the status with its reason and reports the failure", () => {
-    recordCaptureFailure(STATUS_ACCESS_ERROR, REASON, PDF_URL, otherSession);
-    expect(self.recordStage).toHaveBeenCalledWith(
-      otherSession.doi, otherSession.pageCounter, STAGE_PDF_CAPTURE, `${STATUS_ACCESS_ERROR}: ${REASON}`, PDF_URL);
-    expectCaptureFailureReported(REASON);
-  });
-});
-
-describe("page-load and link-search recording", () => {
-  const PAGE_URL = "https://publisher.example/article";
-  const PDF_URL = "https://publisher.example/article.pdf";
-
-  beforeEach(() => {
-    jest.useFakeTimers();
-  });
-
-  test("startPageLoadWatch shows page 1 as pending until it is confirmed", () => {
-    startPageLoadWatch(DOI, DOI_URL);
-    expect(self.recordStage).toHaveBeenCalledWith(
-      DOI, 1, STAGE_PUBLISHER_PAGE, `${STATUS_PENDING}: ${PAGE_LOAD_PENDING_REASON}`, DOI_URL);
-    expect(browser.runtime.sendMessage).toHaveBeenCalledTimes(1);
-  });
-
-  test("startPageLoadWatch marks page 1 as failed when it is not confirmed in time", () => {
-    startPageLoadWatch(DOI, DOI_URL);
-    jest.advanceTimersByTime(PAGE_LOAD_TIMEOUT_MS);
-    expect(self.recordStage).toHaveBeenLastCalledWith(
-      DOI, 1, STAGE_PUBLISHER_PAGE, `${STATUS_ACCESS_ERROR}: page did not load`, DOI_URL);
-    expect(browser.runtime.sendMessage).toHaveBeenCalledTimes(2);
-    expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching(DOI_URL), true);
-  });
-
-  test("startPageLoadWatch cancels the timeout of an earlier job", () => {
-    const OTHER_DOI = "10.1234/other";
-    startPageLoadWatch(OTHER_DOI, "https://doi.org/" + OTHER_DOI);
-    startPageLoadWatch(DOI, DOI_URL);
-    jest.runAllTimers();
-    expect(self.recordStage).not.toHaveBeenCalledWith(
-      OTHER_DOI, 1, STAGE_PUBLISHER_PAGE, expect.stringMatching(`^${STATUS_ACCESS_ERROR}`), expect.anything());
-  });
-
-  test("a confirmed page load is recorded and cancels the page-load timeout", () => {
-    startPageLoadWatch(DOI, DOI_URL);
-    recordContentProgress({ stage: "page", doi: DOI, url: PAGE_URL });
-    expect(self.recordStage).toHaveBeenLastCalledWith(DOI, 1, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
-    jest.runAllTimers();
-    expect(self.recordStage).toHaveBeenLastCalledWith(DOI, 1, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
-  });
-
-  test("a page load belongs to the page after the ones already captured", () => {
-    global.jobPageCounter = 2;
-    recordContentProgress({ stage: "page", doi: DOI, url: PAGE_URL });
-    expect(self.recordStage).toHaveBeenCalledWith(DOI, global.jobPageCounter + 1, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
-  });
-
-  test("a found link is recorded with its url", () => {
-    recordContentProgress({ stage: "pdf-link", doi: DOI, found: true, url: PDF_URL });
-    expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PDF_LINK, STATUS_SUCCESS, PDF_URL);
-    expect(browser.runtime.sendMessage).toHaveBeenCalledTimes(1);
-  });
-
-  test("a found button is recorded without a url", () => {
-    recordContentProgress({ stage: "pdf-link", doi: DOI, found: true, url: null });
-    expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PDF_LINK, STATUS_SUCCESS, null);
-  });
-
-  test("a missing link is recorded as not found", () => {
-    recordContentProgress({ stage: "pdf-link", doi: DOI, found: false, url: null });
-    expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PDF_LINK, STATUS_NOT_FOUND, null);
-  });
-
-  test("an unknown stage records nothing", () => {
-    recordContentProgress({ stage: "other", doi: DOI });
-    expect(self.recordStage).not.toHaveBeenCalled();
-    expect(browser.runtime.sendMessage).not.toHaveBeenCalled();
-  });
-});
-
-describe("failCapture", () => {
-  test("reports the failure with its reason as an error", () => {
-    failCapture("text");
-    expectCaptureFailureReported("text");
   });
 });
 
@@ -674,26 +810,31 @@ describe("saveLog", () => {
   const LOG_OBJECT_URL = "blob:log";
 
   beforeEach(() => {
+    // downloadAsFile
     global.browser.downloads = { download: jest.fn().mockResolvedValue(1) };
     global.URL = { createObjectURL: jest.fn().mockReturnValue(LOG_OBJECT_URL), revokeObjectURL: jest.fn() };
   });
 
   test("saves the log as a csv file and reports it once the download has started", async () => {
     await saveLog("col1,col2\n1,2");
+    expect(self.reportStatus).toHaveBeenCalledWith("Saved logfile to Downloads directory");
+    // downloadAsFile
     expect(browser.downloads.download).toHaveBeenCalledWith(
       { url: LOG_OBJECT_URL, filename: "downloaded_pdfs.csv", conflictAction: "uniquify" });
-    expect(self.reportStatus).toHaveBeenCalledWith("Saved logfile to Downloads directory");
   });
 
   test("releases the log's object url some time after the download has started", async () => {
     jest.useFakeTimers();
     await saveLog("col1,col2\n1,2");
+    // downloadAsFile
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
     jest.runAllTimers();
+    // downloadAsFile
     expect(URL.revokeObjectURL).toHaveBeenCalledWith(LOG_OBJECT_URL);
   });
 
   test("passes a failed download on to the sender instead of reporting success", async () => {
+    // downloadAsFile
     browser.downloads.download.mockRejectedValue(new Error("disk full"));
     await expect(saveLog("col1,col2\n1,2")).rejects.toThrow("disk full");
     expect(self.reportStatus).not.toHaveBeenCalled();

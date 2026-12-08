@@ -18,7 +18,7 @@ const TAB_ID = 123;
 const PROGRESS_TABLE_HTML = "<table></table>";
 
 const PDF_FILENAME = "10.1234_doi.pdf";
-const OTHER_SESSION = { doi: "10.1234/other", pageCounter: 3 };
+const OTHER_SESSION = { doi: "10.1234/other", pageNumber: 3 };
 const OTHER_PDF_FILENAME = "10.1234_other.pdf";
 
 function mockOtherBackgroundScripts() {
@@ -158,6 +158,11 @@ describe("sanitizeDoi", () => {
       .toBe("10.1234/a_b");
   });
 
+  test("merges existing underscores and other characters into single underscores", () => {
+    expect(sanitizeDoi("10.1234/a__b_<c"))
+      .toBe("10.1234/a_b_c");
+  });
+
   test("removes surrounding whitespace", () => {
     expect(sanitizeDoi(" 10.1234/abc "))
       .toBe("10.1234/abc");
@@ -241,7 +246,7 @@ describe("recordContentProgress", () => {
     global.jobPageCounter = 2;
     recordContentProgress({ stage: "page", doi: DOI, url: PAGE_URL });
     // recordProgressStage
-    expect(self.recordStage).toHaveBeenCalledWith(DOI, global.jobPageCounter + 1, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, 3, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
   });
 
   test("a found link is recorded with its url", () => {
@@ -299,7 +304,7 @@ describe("armCapture", () => {
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("^Armed capture"));
     // createCaptureSession
     expect(global.captureSession).toEqual(expect.objectContaining(
-      { tabId: TAB_ID, doi: DOI, expectedUrl, sawPdf: false, pageCounter: 1 }));
+      { tabId: TAB_ID, doi: DOI, expectedUrl, sawPdf: false, pageNumber: 1 }));
     // guessTargetType / guessTargetTypeFromUrl
     expect(returnedFileType).toBe("HTML");
   });
@@ -385,11 +390,11 @@ describe("armCapture", () => {
   test("each capture of a job gets the next page number", () => {
     armCapture(DOI, TAB_ID, expectedUrl);
     // createCaptureSession
-    expect(global.captureSession.pageCounter).toBe(1);
+    expect(global.captureSession.pageNumber).toBe(1);
     armCapture(DOI, TAB_ID, expectedUrl);
     expect(global.jobPageCounter).toBe(2);
     // createCaptureSession
-    expect(global.captureSession.pageCounter).toBe(2);
+    expect(global.captureSession.pageNumber).toBe(2);
   });
 
   test("captures after the first one also guess the target type from the url", () => {
@@ -405,8 +410,8 @@ describe("armCapture", () => {
     previousSession.lastMainUrl = LANDING_URL;
     armCapture(DOI, TAB_ID, expectedUrl);
     // closePreviousCapture / recordStoppedCapture / recordCapture / recordProgressStage
-    expect(self.recordStage).toHaveBeenCalledWith(DOI, previousSession.pageCounter, STAGE_PDF_CAPTURE,
-      `${STATUS_SKIPPED}: capture stopped by new capture on page ${previousSession.pageCounter + 1}`, LANDING_URL);
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, previousSession.pageNumber, STAGE_PDF_CAPTURE,
+      `${STATUS_SKIPPED}: capture stopped by new capture on page ${previousSession.pageNumber + 1}`, LANDING_URL);
   });
 
   test("a new capture does not overwrite a previous capture that saw a PDF", () => {
@@ -436,10 +441,10 @@ describe("recordCapture", () => {
   const PDF_URL = "https://domain/a.pdf";
 
   test("records in the given session's row and pushes the table", () => {
-    recordCapture(STATUS_SUCCESS, PDF_URL, OTHER_SESSION);
+    recordCapture(OTHER_SESSION, STATUS_SUCCESS, PDF_URL);
     // recordProgressStage
     expect(self.recordStage).toHaveBeenCalledWith(
-      OTHER_SESSION.doi, OTHER_SESSION.pageCounter, STAGE_PDF_CAPTURE, STATUS_SUCCESS, PDF_URL);
+      OTHER_SESSION.doi, OTHER_SESSION.pageNumber, STAGE_PDF_CAPTURE, STATUS_SUCCESS, PDF_URL);
     // recordProgressStage / sendProgressUpdate
     expect(browser.runtime.sendMessage).toHaveBeenCalledTimes(1);
   });
@@ -472,10 +477,10 @@ describe("recordCaptureFailure", () => {
   const REASON = "paywall";
 
   test("records the status with its reason and reports the failure", () => {
-    recordCaptureFailure(STATUS_ACCESS_ERROR, REASON, PDF_URL, OTHER_SESSION);
+    recordCaptureFailure(OTHER_SESSION, STATUS_ACCESS_ERROR, REASON, PDF_URL);
     // recordCapture / recordProgressStage
     expect(self.recordStage).toHaveBeenCalledWith(
-      OTHER_SESSION.doi, OTHER_SESSION.pageCounter, STAGE_PDF_CAPTURE, `${STATUS_ACCESS_ERROR}: ${REASON}`, PDF_URL);
+      OTHER_SESSION.doi, OTHER_SESSION.pageNumber, STAGE_PDF_CAPTURE, `${STATUS_ACCESS_ERROR}: ${REASON}`, PDF_URL);
     // reportPdfDownloadFailure
     expectPdfDownloadFailureReported(REASON);
   });
@@ -575,7 +580,6 @@ describe("processIncomingPdfData", () => {
   beforeEach(() => {
     fakeFilter = {
       disconnect: jest.fn(),
-      onstop: jest.fn(),
       write: jest.fn(),
     };
     global.browser.webRequest = { filterResponseData: jest.fn().mockReturnValue(fakeFilter) };
@@ -612,7 +616,7 @@ describe("processIncomingPdfData", () => {
   });
 
   test("a download that throws is reported as a failed capture", async () => {
-    global.captureSession = { doi: DOI, pageCounter: 1 };
+    global.captureSession = { doi: DOI, pageNumber: 1 };
     // savePdfChunks / downloadAsFile
     global.browser.downloads.download = jest.fn().mockImplementation(() => {
       throw new Error("something went wrong!");
@@ -624,7 +628,7 @@ describe("processIncomingPdfData", () => {
   });
 
   test("a failed save is recorded in the download stage of the capture's row", async () => {
-    const SAVE_SESSION = { doi: DOI, pageCounter: 2 };
+    const SAVE_SESSION = { doi: DOI, pageNumber: 2 };
     const SAVE_ERROR = "disk full";
     global.captureSession = SAVE_SESSION;
     // savePdfChunks / downloadAsFile
@@ -633,12 +637,12 @@ describe("processIncomingPdfData", () => {
     global.captureSession = null;  // a later event may already have ended the session
     await fakeFilter.onstop();
     // savePdfChunks / failPdfDownload / recordDownload / recordProgressStage
-    expect(self.recordStage).toHaveBeenCalledWith(DOI, SAVE_SESSION.pageCounter, STAGE_PDF_DOWNLOAD,
+    expect(self.recordStage).toHaveBeenCalledWith(SAVE_SESSION.doi, SAVE_SESSION.pageNumber, STAGE_PDF_DOWNLOAD,
       `${STATUS_ACCESS_ERROR}: Saving PDF failed: ${SAVE_ERROR}`, PDF_FILENAME);
   });
 
   test("a failed save ends the capture", async () => {
-    global.captureSession = { doi: DOI, pageCounter: 1 };
+    global.captureSession = { doi: DOI, pageNumber: 1 };
     // savePdfChunks / downloadAsFile
     global.browser.downloads.download = jest.fn().mockRejectedValue(new Error("disk full"));
     processIncomingPdfData(global.captureSession, { requestId: "req-6" });
@@ -648,7 +652,7 @@ describe("processIncomingPdfData", () => {
   });
 
   test("a response that breaks off is recorded as a failed download and ends the capture", () => {
-    const TRANSFER_SESSION = { doi: DOI, pageCounter: 2 };
+    const TRANSFER_SESSION = { doi: DOI, pageNumber: 2 };
     const TRANSFER_ERROR = "Channel redirected";
     global.captureSession = TRANSFER_SESSION;
     processIncomingPdfData(global.captureSession, { requestId: "req-7" });
@@ -656,7 +660,7 @@ describe("processIncomingPdfData", () => {
     fakeFilter.onerror();
     const transferReason = `PDF transfer stopped: ${TRANSFER_ERROR}`;
     // failBrokenTransfer / failPdfDownload / recordDownload / recordProgressStage
-    expect(self.recordStage).toHaveBeenCalledWith(DOI, TRANSFER_SESSION.pageCounter, STAGE_PDF_DOWNLOAD,
+    expect(self.recordStage).toHaveBeenCalledWith(TRANSFER_SESSION.doi, TRANSFER_SESSION.pageNumber, STAGE_PDF_DOWNLOAD,
       `${STATUS_ACCESS_ERROR}: ${transferReason}`, PDF_FILENAME);
     // failBrokenTransfer / failPdfDownload / reportPdfDownloadFailure
     expectPdfDownloadFailureReported(transferReason);
@@ -665,7 +669,7 @@ describe("processIncomingPdfData", () => {
   });
 
   test("a response that breaks off after its capture ended reports nothing", () => {
-    global.captureSession = { doi: DOI, pageCounter: 1 };
+    global.captureSession = { doi: DOI, pageNumber: 1 };
     processIncomingPdfData(global.captureSession, { requestId: "req-8" });
     global.captureSession = null;  // e.g. already ended by a capture timeout
     fakeFilter.onerror();
@@ -676,9 +680,9 @@ describe("processIncomingPdfData", () => {
   });
 
   test("a response that breaks off does not end a newer capture", () => {
-    global.captureSession = { doi: DOI, pageCounter: 1 };
+    global.captureSession = { doi: DOI, pageNumber: 1 };
     processIncomingPdfData(global.captureSession, { requestId: "req-9" });
-    const newerSession = { doi: DOI, pageCounter: 2 };
+    const newerSession = { doi: DOI, pageNumber: 2 };
     global.captureSession = newerSession;
     fakeFilter.onerror();
     // failBrokenTransfer / failPdfDownload / endCaptureSession
@@ -704,10 +708,10 @@ describe("replaceSlashes", () => {
 
 describe("recordDownload", () => {
   test("records in the given session's row and pushes the table", () => {
-    recordDownload(STATUS_SUCCESS, OTHER_PDF_FILENAME, OTHER_SESSION);
+    recordDownload(OTHER_SESSION, STATUS_SUCCESS, OTHER_PDF_FILENAME);
     // recordProgressStage
     expect(self.recordStage).toHaveBeenCalledWith(
-      OTHER_SESSION.doi, OTHER_SESSION.pageCounter, STAGE_PDF_DOWNLOAD, STATUS_SUCCESS, OTHER_PDF_FILENAME);
+      OTHER_SESSION.doi, OTHER_SESSION.pageNumber, STAGE_PDF_DOWNLOAD, STATUS_SUCCESS, OTHER_PDF_FILENAME);
     // recordProgressStage / sendProgressUpdate
     expect(browser.runtime.sendMessage).toHaveBeenCalledTimes(1);
   });
@@ -729,7 +733,7 @@ describe("processDownloadChange", () => {
 
   beforeEach(() => {
     global.browser.downloads = { search: jest.fn().mockResolvedValue([downloadItem()]) };
-    global.captureSession = { doi: DOI, pageCounter: 1, lastMainUrl: PDF_URL };
+    global.captureSession = { doi: DOI, pageNumber: 1, lastMainUrl: PDF_URL };
   });
 
   test("a completed download is recorded, logged, and ends the capture", async () => {
@@ -744,7 +748,7 @@ describe("processDownloadChange", () => {
     expect(global.captureSession).toBe(null);
   });
 
-  test("an interrupted download is recorded as failed with its reason, and ends the capture", async () => {
+  test("readInterruptReason option 1: an interrupted download is recorded as failed with its reason, and ends the capture", async () => {
     browser.downloads.search.mockResolvedValue([downloadItem({ error: CANCELLED })]);
     await processDownloadChange(stateChange("interrupted"));
     const interruptReason = `Download interrupted (${CANCELLED})`;
@@ -759,13 +763,13 @@ describe("processDownloadChange", () => {
     expect(global.captureSession).toBe(null);
   });
 
-  test("the reason is taken from the change when the download item has none", async () => {
+  test("readInterruptReason option 2: the reason is taken from the change when the download item has none", async () => {
     await processDownloadChange({ ...stateChange("interrupted"), error: { current: CANCELLED } });
     // recordFinishedDownload / recordDownloadOutcome / recordInterruptedDownload / reportPdfDownloadFailure
     expectPdfDownloadFailureReported(`Download interrupted \\(${CANCELLED}\\)`);
   });
 
-  test("an interrupted download without any reason is recorded with an unknown reason", async () => {
+  test("readInterruptReason option 3: an interrupted download without any reason is recorded with an unknown reason", async () => {
     await processDownloadChange(stateChange("interrupted"));
     // recordFinishedDownload / recordDownloadOutcome / recordInterruptedDownload / reportPdfDownloadFailure
     expectPdfDownloadFailureReported("Download interrupted \\(unknown reason\\)");

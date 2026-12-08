@@ -39,8 +39,7 @@ function sanitizeDoi(doi) {
     .trim()
     .replace(/^doi:\s*/i, "")
     .replace(/^(https?:\/\/)?doi.org\//i, "")
-    .replace(/[^a-z0-9._/-]+/gi, "_")
-    .replace(/_+/g, "_")
+    .replace(/[^a-z0-9./-]+/gi, "_")
     .replace(/^_+|_+$/g, "")
     .slice(0, MAX_DOI_LENGTH);
 }
@@ -55,9 +54,14 @@ function startJobForDoi(normalizedDoi) {
 
 // a DOI page that fails to load runs no content script, so only this timeout can report it
 function startPageLoadWatch(doi, doiUrl) {
-  clearTimeout(pageLoadTimeoutId);
+  cancelPageLoadTimeout();
   recordProgressStage(doi, FIRST_PAGE_NUMBER, self.STAGE_PUBLISHER_PAGE, `${self.STATUS_PENDING}: ${PAGE_LOAD_PENDING_REASON}`, doiUrl);
   pageLoadTimeoutId = setTimeout(() => markPageLoadFailed(doi, doiUrl), PAGE_LOAD_TIMEOUT_MS);
+}
+
+function cancelPageLoadTimeout() {
+  clearTimeout(pageLoadTimeoutId);
+  pageLoadTimeoutId = null;
 }
 
 function recordProgressStage(doi, pageNumber, stageName, stageStatus, stageResult) {
@@ -120,11 +124,6 @@ function recordContentProgress(progressMessage) {
   }
 }
 
-function cancelPageLoadTimeout() {
-  clearTimeout(pageLoadTimeoutId);
-  pageLoadTimeoutId = null;
-}
-
 function readLinkStatus(progressMessage) {
   if (progressMessage.found) {
     return self.STATUS_SUCCESS;
@@ -140,14 +139,14 @@ function armCaptureAndNavigate(doi, tabId, expectedUrl) {
   return browser.tabs.update(tabId, { url: expectedUrl });
 }
 
-// arming capture only involves fetching PDF files, not HTML files
+// only processes looking for PDF files involve arming capture
 function armCapture(doi, tabId, expectedUrl) {
   closePreviousCapture(captureSession);
   jobPageCounter++;
   captureSession = createCaptureSession(doi, tabId, expectedUrl, jobPageCounter);
   captureSession.timeoutId = startCaptureTimeout(captureSession);
   const targetType = guessTargetType(expectedUrl);
-  self.reportStatus(`Armed capture; navigating to ${targetType}… (${captureSession.pageCounter})`);
+  self.reportStatus(`Armed capture; navigating to ${targetType}… (${captureSession.pageNumber})`);
   return targetType;
 }
 
@@ -160,28 +159,28 @@ function closePreviousCapture(previousSession) {
 
 function recordStoppedCapture(previousSession) {
   if (!previousSession.sawPdf) {
-    recordCapture(`${self.STATUS_SKIPPED}: capture stopped by new capture on page ${jobPageCounter + 1}`,
-                       readSessionUrl(previousSession), previousSession);
+    recordCapture(previousSession, `${self.STATUS_SKIPPED}: capture stopped by new capture on page ${jobPageCounter + 1}`,
+                  readSessionUrl(previousSession));
   }
 }
 
 // recordCapture is an entry point function
-function recordCapture(stageStatus, targetUrl, recordedSession) {
-  recordProgressStage(recordedSession.doi, recordedSession.pageCounter, self.STAGE_PDF_CAPTURE, stageStatus, targetUrl);
+function recordCapture(recordedSession, stageStatus, targetUrl) {
+  recordProgressStage(recordedSession.doi, recordedSession.pageNumber, self.STAGE_PDF_CAPTURE, stageStatus, targetUrl);
 }
 
 function readSessionUrl(sessionWithUrls) {
   return sessionWithUrls.lastMainUrl || sessionWithUrls.expectedUrl;
 }
 
-function createCaptureSession(doi, tabId, expectedUrl, pageCounter) {
+function createCaptureSession(doi, tabId, expectedUrl, pageNumber) {
   return {
     tabId,
     doi,
     expectedUrl,
     sawPdf: false,
     timeoutId: null,
-    pageCounter,
+    pageNumber,
     lastMainUrl: null,
     lastMainStatus: null,
     lastMainContentType: null,
@@ -195,7 +194,7 @@ function startCaptureTimeout(runningSession) {
 function handleCaptureTimeout(runningSession) {
   const sessionUrl = readSessionUrl(runningSession) || "";
   const missingPdfFailure = explainMissingPdf(runningSession, sessionUrl);
-  recordCaptureFailure(missingPdfFailure.failureStatus, missingPdfFailure.failureReason, sessionUrl, runningSession);
+  recordCaptureFailure(runningSession, missingPdfFailure.failureStatus, missingPdfFailure.failureReason, sessionUrl);
   endCaptureSession();
 }
 
@@ -218,8 +217,8 @@ function isPaywallUrl(url) {
   return PAYWALL_URL_WORDS.some((paywallWord) => lowerCaseUrl.includes(paywallWord));
 }
 
-function recordCaptureFailure(failureStatus, failureReason, targetUrl, recordedSession) {
-  recordCapture(`${failureStatus}: ${failureReason}`, targetUrl, recordedSession);
+function recordCaptureFailure(recordedSession, failureStatus, failureReason, targetUrl) {
+  recordCapture(recordedSession, `${failureStatus}: ${failureReason}`, targetUrl);
   reportPdfDownloadFailure(failureReason);
 }
 
@@ -294,8 +293,8 @@ function processIncomingPdfData(pdfCaptureSession, responseDetails) {
     responseFilter.write(dataEvent.data);
     pdfChunks.push(dataEvent.data);
   };
-  responseFilter.onstop = () => savePdfChunks(responseFilter, pdfChunks, pdfFilename, pdfCaptureSession);
-  responseFilter.onerror = () => failBrokenTransfer(responseFilter, pdfFilename, pdfCaptureSession);
+  responseFilter.onstop = () => savePdfChunks(pdfCaptureSession, responseFilter, pdfChunks, pdfFilename);
+  responseFilter.onerror = () => failBrokenTransfer(pdfCaptureSession, responseFilter, pdfFilename);
 }
 
 function makePdfFilename(doi) {
@@ -306,12 +305,12 @@ function replaceSlashes(doi) {
   return doi.replace(/\/+/g, "_");
 }
 
-async function savePdfChunks(responseFilter, pdfChunks, pdfFilename, pdfCaptureSession) {
+async function savePdfChunks(pdfCaptureSession, responseFilter, pdfChunks, pdfFilename) {
   try {
     responseFilter.disconnect();
     await downloadAsFile(new Blob(pdfChunks, { type: PDF_CONTENT_TYPE }), { filename: pdfFilename, saveAs: false });
   } catch (error) {
-    failPdfDownload(pdfCaptureSession, pdfFilename, `Saving PDF failed: ${error.message}`);
+    failPdfDownload(pdfCaptureSession, `Saving PDF failed: ${error.message}`, pdfFilename);
   }
 }
 
@@ -321,25 +320,25 @@ async function downloadAsFile(fileBlob, downloadOptions) {
   setTimeout(() => URL.revokeObjectURL(fileObjectUrl), OBJECT_URL_LIFETIME_MS);
 }
 
-function failPdfDownload(pdfCaptureSession, pdfFilename, failureReason) {
-  recordDownload(`${self.STATUS_ACCESS_ERROR}: ${failureReason}`, pdfFilename, pdfCaptureSession);
+function failPdfDownload(pdfCaptureSession, failureReason, pdfFilename) {
+  recordDownload(pdfCaptureSession, `${self.STATUS_ACCESS_ERROR}: ${failureReason}`, pdfFilename);
   reportPdfDownloadFailure(failureReason);
   if (isCurrentCaptureSession(pdfCaptureSession)) {
     endCaptureSession();
   }
 }
 
-function recordDownload(stageStatus, pdfFilename, recordedSession) {
-  recordProgressStage(recordedSession.doi, recordedSession.pageCounter, self.STAGE_PDF_DOWNLOAD, stageStatus, pdfFilename);
+function recordDownload(recordedSession, stageStatus, pdfFilename) {
+  recordProgressStage(recordedSession.doi, recordedSession.pageNumber, self.STAGE_PDF_DOWNLOAD, stageStatus, pdfFilename);
 }
 
 function isCurrentCaptureSession(candidateSession) {
   return captureSession === candidateSession;
 }
 
-function failBrokenTransfer(responseFilter, pdfFilename, pdfCaptureSession) {
+function failBrokenTransfer(pdfCaptureSession, responseFilter, pdfFilename) {
   if (isCurrentCaptureSession(pdfCaptureSession)) {
-    failPdfDownload(pdfCaptureSession, pdfFilename, `PDF transfer stopped: ${responseFilter.error}`);
+    failPdfDownload(pdfCaptureSession, `PDF transfer stopped: ${responseFilter.error}`, pdfFilename);
   }
 }
 
@@ -379,7 +378,7 @@ function recordDownloadOutcome(finishedSession, downloadDelta, downloadItem) {
 
 function recordCompletedDownload(finishedSession, downloadItem) {
   self.reportStatus(`✅ Saved PDF to ${downloadItem.filename}`);
-  recordDownload(self.STATUS_SUCCESS, readFileBasename(downloadItem.filename), finishedSession);
+  recordDownload(finishedSession, self.STATUS_SUCCESS, readFileBasename(downloadItem.filename));
   downloadLog = downloadLog.concat(finishedSession.doi, ",", downloadItem.filename, "\n");
 }
 
@@ -389,7 +388,7 @@ function readFileBasename(filePath) {
 
 function recordInterruptedDownload(finishedSession, downloadDelta, downloadItem) {
   const interruptReason = `Download interrupted (${readInterruptReason(downloadDelta, downloadItem)})`;
-  recordDownload(`${self.STATUS_ACCESS_ERROR}: ${interruptReason}`, readFileBasename(downloadItem.filename), finishedSession);
+  recordDownload(finishedSession, `${self.STATUS_ACCESS_ERROR}: ${interruptReason}`, readFileBasename(downloadItem.filename));
   reportPdfDownloadFailure(interruptReason);
 }
 
@@ -413,7 +412,7 @@ const exportedBackgroundFunctions = {
 /* istanbul ignore next */
 if (typeof module !== "undefined") {
   module.exports = {
-    CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON, PROGRESS_UPDATE_MESSAGE_TYPE,
+    CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON,
     ...exportedBackgroundFunctions,
   };
 }

@@ -62,12 +62,12 @@ function markPdfDetected(pdfUrl) {
   captureSession.sawPdf = true;
   clearTimeout(captureSession.timeoutId);
   self.reportStatus("PDF response detected; capturing…");
-  self.recordCapture(self.STATUS_SUCCESS, pdfUrl, captureSession);
+  self.recordCapture(captureSession, self.STATUS_SUCCESS, pdfUrl);
 }
 
 // Firefox cannot filter the data of a response that becomes a download
 function reportBrowserDownload() {
-  self.reportStatus(`Server forces PDF download; will use browser download to avoid duplicate (${captureSession.pageCounter})`);
+  self.reportStatus(`Server forces PDF download; will use browser download to avoid duplicate (${captureSession.pageNumber})`);
 }
 
 function handleMessage(message, sender) {

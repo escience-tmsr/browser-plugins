@@ -14,19 +14,19 @@ describe("runStoredJob", () => {
   const myTabId = 67;
   let job = {};
 
-  beforeEach(()=> {
+  beforeEach(() => {
     jest.clearAllMocks();
     job = {
-      "tabId": myTabId, 
-      "doi": JOB_DOI,
-      "usedUrls": [],
-    }          
-    global.browser = {"storage": {"local": {
+      tabId: myTabId,
+      doi: JOB_DOI,
+      usedUrls: [],
+    };
+    global.browser = { storage: { local: {
       // readStoredJob
-      "get": jest.fn().mockResolvedValue({"job": job}),
+      get: jest.fn().mockResolvedValue({ job }),
       // runJob / processNewPage
-      "set": jest.fn().mockResolvedValue(),
-    }}};
+      set: jest.fn().mockResolvedValue(),
+    } } };
     self.reportStatus = jest.fn();
     // runJob / processNewPage / searchPage
     self.followPdfLinkOrButton = jest.fn();
@@ -38,7 +38,7 @@ describe("runStoredJob", () => {
     jest.useRealTimers();
   });
 
-  test("reports the page it landed on", async() => {
+  test("reports the page it landed on", async () => {
     await runStoredJob(myTabId);
     // runJob
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("^Entered runJob"));
@@ -47,10 +47,10 @@ describe("runStoredJob", () => {
     expect(self.recordProgress).toHaveBeenCalledWith(PROGRESS_STAGE_PAGE, JOB_DOI, { url: location.href });
   });
 
-  test("skips page if it is already processed", async() => {
+  test("skips page if it is already processed", async () => {
     job.usedUrls.push(location.href);
-    const result = await runStoredJob(myTabId);
-    expect(result).toBe(PAGE_ALREADY_PROCESSED);
+    const jobResult = await runStoredJob(myTabId);
+    expect(jobResult).toBe(PAGE_ALREADY_PROCESSED);
     // runJob
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("^Entered runJob"));
     expect(self.reportStatus).toHaveBeenCalledWith("Skipping: already processed this page.");
@@ -58,9 +58,9 @@ describe("runStoredJob", () => {
     expect(self.reportStatus).not.toHaveBeenCalledWith(expect.stringMatching("^Entered processNewPage"));
   });
 
-  test("run successfully", async() => {
-    const result = await runStoredJob(myTabId);
-    expect(result).toBe(PAGE_SEARCH_SCHEDULED);
+  test("run successfully", async () => {
+    const jobResult = await runStoredJob(myTabId);
+    expect(jobResult).toBe(PAGE_SEARCH_SCHEDULED);
     // runJob
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("^Entered runJob"));
     // readStoredJob, runJob and runJob / processNewPage
@@ -68,15 +68,15 @@ describe("runStoredJob", () => {
     // runJob / processNewPage
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("^Entered processNewPage"));
     expect(global.browser.storage.local.set).toHaveBeenCalledTimes(1);
-   });
-
-  test("ignores a job for another tab", async() => {
-    const otherTabId = myTabId + 1;
-    const result = await runStoredJob(otherTabId);
-    expect(result).toBe(NO_JOB_FOR_THIS_TAB);
   });
-  
-  test("running job fails", async() => {
+
+  test("ignores a job for another tab", async () => {
+    const otherTabId = myTabId + 1;
+    const jobResult = await runStoredJob(otherTabId);
+    expect(jobResult).toBe(NO_JOB_FOR_THIS_TAB);
+  });
+
+  test("running job fails", async () => {
     jest.useFakeTimers();
     // runJob / processNewPage / searchPage
     self.followPdfLinkOrButton = jest.fn().mockImplementation(() => {
@@ -89,7 +89,7 @@ describe("runStoredJob", () => {
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("^Error while searching link"));
   });
 
-  test("reports a search that fails after it has started", async() => {
+  test("reports a search that fails after it has started", async () => {
     jest.useFakeTimers();
     // runJob / processNewPage / searchPage
     self.followPdfLinkOrButton = jest.fn().mockRejectedValue(new Error("page changed"));
@@ -100,11 +100,11 @@ describe("runStoredJob", () => {
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("^Error while searching link: page changed"));
   });
 
-  test("cannot read job variable", async() => {
+  test("cannot read job variable", async () => {
     // readStoredJob
     global.browser.storage.local.get = jest.fn().mockRejectedValue(new Error("error"));
-    const result = await runStoredJob(myTabId);
-    expect(result).toBe(NO_JOB_FOR_THIS_TAB);
+    const jobResult = await runStoredJob(myTabId);
+    expect(jobResult).toBe(NO_JOB_FOR_THIS_TAB);
     // readStoredJob
     expect(self.reportStatus).toHaveBeenCalledWith("Entered readStoredJob");
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("Error reading job"));
@@ -117,7 +117,7 @@ describe("reportStatus", () => {
   });
 
   test("report status", () => {
-    global.browser = {"runtime": {"sendMessage": jest.fn()}};
+    global.browser = { runtime: { sendMessage: jest.fn() } };
     jest.spyOn(console, "log").mockImplementation(() => {});
     const statusText = "statusText";
     reportStatus(statusText);
@@ -128,14 +128,14 @@ describe("reportStatus", () => {
 
 describe("recordProgress", () => {
   test("sends the stage, doi and details to the background", async () => {
-    global.browser = {"runtime": {"sendMessage": jest.fn().mockResolvedValue()}};
+    global.browser = { runtime: { sendMessage: jest.fn().mockResolvedValue() } };
     await recordProgress(PROGRESS_STAGE_PDF_LINK, JOB_DOI, { found: true, url: LINK_URL });
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith(
       { type: RECORD_PROGRESS_MESSAGE_TYPE, stage: PROGRESS_STAGE_PDF_LINK, doi: JOB_DOI, found: true, url: LINK_URL });
   });
 
   test("resolves when the background does not answer", async () => {
-    global.browser = {"runtime": {"sendMessage": jest.fn().mockRejectedValue(new Error("error"))}};
+    global.browser = { runtime: { sendMessage: jest.fn().mockRejectedValue(new Error("error")) } };
     await expect(recordProgress(PROGRESS_STAGE_PAGE, JOB_DOI, { url: LINK_URL })).resolves.toBeUndefined();
   });
 
@@ -146,31 +146,31 @@ describe("recordProgress", () => {
 });
 
 describe("findElementByPhrase", () => {
-  let htmlData = document.createElement("a");
-  htmlData.title = "innerText.outerText";
+  const titledLink = document.createElement("a");
+  titledLink.title = "innerText.outerText";
 
   beforeEach(() => {
     jest.clearAllMocks();
     self.reportStatus = jest.fn();
-    document.querySelectorAll = jest.fn().mockReturnValue([htmlData]);
+    document.querySelectorAll = jest.fn().mockReturnValue([titledLink]);
   });
 
   test("search for non-matching phrases", () => {
     const searchPhrases = ["ABC", "def"];
-    const result = findElementByPhrase(searchPhrases);
-    expect(result).toBe(null);
+    const foundElement = findElementByPhrase(searchPhrases);
+    expect(foundElement).toBe(null);
     expect(document.querySelectorAll).toHaveBeenCalledTimes(1);
     // findElementContaining
     expect(self.reportStatus).toHaveBeenCalledTimes(searchPhrases.length * 2);
-    searchPhrases.forEach(phrase => {
-      expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching(phrase.toLowerCase()));
+    searchPhrases.forEach((searchPhrase) => {
+      expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching(searchPhrase.toLowerCase()));
     });
   });
-  
+
   test("search for matching phrases", () => {
     const searchPhrases = ["innerText", "outerText"];
-    let result = findElementByPhrase(searchPhrases);
-    expect(result).not.toBe(null);
+    const foundElement = findElementByPhrase(searchPhrases);
+    expect(foundElement).not.toBe(null);
     // findElementContaining
     expect(self.reportStatus).toHaveBeenCalledTimes(2);
   });
@@ -185,26 +185,26 @@ describe("findElementByPhrase", () => {
 });
 
 describe("followPdfLinkOrButton", () => {
-  const job = {"phrase": "abc", "doi": JOB_DOI}
+  const job = { phrase: "abc", doi: JOB_DOI };
   const myTabId = 0;
 
   beforeEach(() => {
     jest.clearAllMocks();
     // handleFoundElement / recordProgress, requestLinkCapture and clickButton, and reportMissingElement / recordProgress
-    global.browser = {"runtime": {"sendMessage": jest.fn().mockResolvedValue()}};
+    global.browser = { runtime: { sendMessage: jest.fn().mockResolvedValue() } };
     // handleFoundElement / recordProgress and reportMissingElement / recordProgress
     self.recordProgress = recordProgress;
     self.reportStatus = jest.fn();
   });
 
   function sentMessageTypes() {
-    return browser.runtime.sendMessage.mock.calls.map(([msg]) => msg.type);
+    return browser.runtime.sendMessage.mock.calls.map(([sentMessage]) => sentMessage.type);
   }
 
-  test("a found link is recorded with its url", async() => {
-    const htmlData = document.createElement("a");
-    htmlData.href = LINK_URL;
-    self.findElementByPhrase = jest.fn().mockReturnValue(htmlData);
+  test("a found link is recorded with its url", async () => {
+    const pdfLink = document.createElement("a");
+    pdfLink.href = LINK_URL;
+    self.findElementByPhrase = jest.fn().mockReturnValue(pdfLink);
     await followPdfLinkOrButton(job, myTabId);
     // handleFoundElement
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("^Entered handleFoundElement"));
@@ -216,7 +216,7 @@ describe("followPdfLinkOrButton", () => {
   });
 
   // the capture, for this tab only, does not register opening the PDF in another tab
-  test("a found button is recorded without a url", async() => {
+  test("a found button is recorded without a url", async () => {
     self.findElementByPhrase = jest.fn().mockReturnValue(document.createElement("button"));
     await followPdfLinkOrButton(job, myTabId);
     // handleFoundElement
@@ -230,7 +230,7 @@ describe("followPdfLinkOrButton", () => {
     expect(sentMessageTypes()).toEqual([RECORD_PROGRESS_MESSAGE_TYPE, ARM_CAPTURE_MESSAGE_TYPE]);
   });
 
-  test("a missing link is recorded as not found", async() => {
+  test("a missing link is recorded as not found", async () => {
     self.findElementByPhrase = jest.fn().mockReturnValue(null);
     await followPdfLinkOrButton(job, myTabId);
     // reportMissingElement
@@ -240,59 +240,59 @@ describe("followPdfLinkOrButton", () => {
       { type: RECORD_PROGRESS_MESSAGE_TYPE, stage: PROGRESS_STAGE_PDF_LINK, doi: JOB_DOI, found: false, url: null });
   });
 
-  test("detect phrase in hyperlink: success", async() => {
-    let htmlData = document.createElement("a");
-    htmlData.innerText = "innerText";
-    htmlData.href = "href";
-    self.findElementByPhrase = jest.fn().mockReturnValue(htmlData);
-    const result = await followPdfLinkOrButton(job, myTabId);
-    expect(result).toBe(LINK_FOUND);
+  test("detect phrase in hyperlink: success", async () => {
+    const pdfLink = document.createElement("a");
+    pdfLink.innerText = "innerText";
+    pdfLink.href = "href";
+    self.findElementByPhrase = jest.fn().mockReturnValue(pdfLink);
+    const searchResult = await followPdfLinkOrButton(job, myTabId);
+    expect(searchResult).toBe(LINK_FOUND);
     // followPdfLinkOrButton itself, handleFoundElement and handleFoundElement / requestLinkCapture
     expect(self.reportStatus).toHaveBeenCalledTimes(3);
   });
-  
-  test("detect phrase in hyperlink: error", async() => {
-    let htmlData = document.createElement("a");
-    htmlData.innerText = "innerText";
-    htmlData.href = "href";
-    self.findElementByPhrase = jest.fn().mockReturnValue(htmlData);
+
+  test("detect phrase in hyperlink: error", async () => {
+    const pdfLink = document.createElement("a");
+    pdfLink.innerText = "innerText";
+    pdfLink.href = "href";
+    self.findElementByPhrase = jest.fn().mockReturnValue(pdfLink);
     // handleFoundElement / recordProgress and handleFoundElement / requestLinkCapture
     browser.runtime.sendMessage = jest.fn().mockRejectedValue(new Error("error"));
-    const result = await followPdfLinkOrButton(job, myTabId);
-    expect(result).toBe(LINK_CAPTURE_ERROR);
+    const searchResult = await followPdfLinkOrButton(job, myTabId);
+    expect(searchResult).toBe(LINK_CAPTURE_ERROR);
     // handleFoundElement / requestLinkCapture
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("^Entered requestLinkCapture"));
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("^Error asking add-on to capture PDF"));
     // followPdfLinkOrButton itself, handleFoundElement and handleFoundElement / requestLinkCapture
     expect(self.reportStatus).toHaveBeenCalledTimes(4);
   });
-  
-  test("detect phrase in button: success", async() => {
-    const htmlData = document.createElement("button");
-    self.findElementByPhrase = jest.fn().mockReturnValue(htmlData);
-    const result = await followPdfLinkOrButton(job, myTabId);
-    expect(result).toBe(BUTTON_FOUND);
+
+  test("detect phrase in button: success", async () => {
+    const pdfButton = document.createElement("button");
+    self.findElementByPhrase = jest.fn().mockReturnValue(pdfButton);
+    const searchResult = await followPdfLinkOrButton(job, myTabId);
+    expect(searchResult).toBe(BUTTON_FOUND);
     // handleFoundElement / clickButton
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("^Entered clickButton"));
   });
-  
-  test("detect phrase in button: error", async() => {
-    let htmlData = document.createElement("button");
+
+  test("detect phrase in button: error", async () => {
+    const pdfButton = document.createElement("button");
     // handleFoundElement / clickButton
-    htmlData["click"] = jest.fn().mockImplementation(() => {
+    pdfButton.click = jest.fn().mockImplementation(() => {
       throw new Error("error");
     });
-    self.findElementByPhrase = jest.fn().mockReturnValue(htmlData);
-    const result = await followPdfLinkOrButton(job, myTabId);
+    self.findElementByPhrase = jest.fn().mockReturnValue(pdfButton);
+    await followPdfLinkOrButton(job, myTabId);
     // handleFoundElement / clickButton
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("^Entered clickButton"));
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("^Failed clicking element"));
   });
-  
-  test("phrase not found in hyperlink or button", async() => {
+
+  test("phrase not found in hyperlink or button", async () => {
     self.findElementByPhrase = jest.fn().mockReturnValue(null);
-    const result = await followPdfLinkOrButton(job, myTabId);
-    expect(result).toBe(NO_LINK_OR_BUTTON_FOUND);
+    const searchResult = await followPdfLinkOrButton(job, myTabId);
+    expect(searchResult).toBe(NO_LINK_OR_BUTTON_FOUND);
     // reportMissingElement
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("^Entered reportMissingElement"));
   });

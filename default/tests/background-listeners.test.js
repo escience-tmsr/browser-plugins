@@ -1,11 +1,11 @@
 const { STATUS_MESSAGE_TYPE } = require("../src/status-report");
 global.STATUS_MESSAGE_TYPE = STATUS_MESSAGE_TYPE;
-const background = require("../background-listeners");
+const backgroundListeners = require("../background-listeners");
 const {
   registerBackgroundListeners, handleResponseHeaders, handleMessage,
   GET_PROGRESS_MESSAGE_TYPE, RECORD_PROGRESS_MESSAGE_TYPE, TAB_ID_REQUEST_MESSAGE_TYPE, START_JOB_MESSAGE_TYPE,
   SAVE_LOG_MESSAGE_TYPE, ARM_CAPTURE_MESSAGE_TYPE, CAPTURE_LINK_MESSAGE_TYPE,
-} = background;
+} = backgroundListeners;
 
 const JOB_DOI = "10.1234/doi";
 const SENDER_TAB_ID = 7;
@@ -41,7 +41,7 @@ function mockBackgroundEnvironment() {
     storeDetailsInSessionData: jest.fn(),
   });
   jest.spyOn(global, "clearTimeout");
-  background.captureSession = { sawPdf: false, timeoutId: TIMEOUT_ID, pageNumber: PAGE_NUMBER, lastMainUrl: null };
+  backgroundListeners.captureSession = { sawPdf: false, timeoutId: TIMEOUT_ID, pageNumber: PAGE_NUMBER, lastMainUrl: null };
 }
 
 function handleMessageFromTab(message) {
@@ -71,7 +71,7 @@ describe("handleResponseHeaders", () => {
   test("ignores a response outside a capture session", () => {
     self.isCapturingPdfInTab.mockReturnValue(false);
     handleResponseHeaders(RESPONSE_DETAILS);
-    expect(self.isCapturingPdfInTab).toHaveBeenCalledWith(background.captureSession, SENDER_TAB_ID);
+    expect(self.isCapturingPdfInTab).toHaveBeenCalledWith(backgroundListeners.captureSession, SENDER_TAB_ID);
     expect(self.storeDetailsInSessionData).not.toHaveBeenCalled();
     // captureIfPdfResponse / captureIncomingPdf
     expect(self.processIncomingPdfData).not.toHaveBeenCalled();
@@ -81,9 +81,9 @@ describe("handleResponseHeaders", () => {
     // captureIfPdfResponse
     self.isPdfResponse.mockReturnValue(false);
     handleResponseHeaders(RESPONSE_DETAILS);
-    expect(self.storeDetailsInSessionData).toHaveBeenCalledWith(background.captureSession, RESPONSE_DETAILS);
+    expect(self.storeDetailsInSessionData).toHaveBeenCalledWith(backgroundListeners.captureSession, RESPONSE_DETAILS);
     // captureIfPdfResponse / captureIncomingPdf / markPdfDetected
-    expect(background.captureSession.sawPdf).toBe(false);
+    expect(backgroundListeners.captureSession.sawPdf).toBe(false);
     // captureIfPdfResponse / captureIncomingPdf
     expect(self.processIncomingPdfData).not.toHaveBeenCalled();
   });
@@ -91,12 +91,12 @@ describe("handleResponseHeaders", () => {
   test("captures a pdf response", () => {
     handleResponseHeaders(RESPONSE_DETAILS);
     // captureIfPdfResponse / captureIncomingPdf / markPdfDetected
-    expect(background.captureSession.sawPdf).toBe(true);
+    expect(backgroundListeners.captureSession.sawPdf).toBe(true);
     expect(clearTimeout).toHaveBeenCalledWith(TIMEOUT_ID);
     expect(self.reportStatus).toHaveBeenCalledWith("PDF response detected; capturing…");
-    expect(self.recordCapture).toHaveBeenCalledWith(background.captureSession, self.STATUS_SUCCESS, PDF_URL);
+    expect(self.recordCapture).toHaveBeenCalledWith(backgroundListeners.captureSession, self.STATUS_SUCCESS, PDF_URL);
     // captureIfPdfResponse / captureIncomingPdf
-    expect(self.processIncomingPdfData).toHaveBeenCalledWith(background.captureSession, RESPONSE_DETAILS);
+    expect(self.processIncomingPdfData).toHaveBeenCalledWith(backgroundListeners.captureSession, RESPONSE_DETAILS);
   });
 
   test("leaves a pdf attachment to the browser download", () => {
@@ -104,7 +104,7 @@ describe("handleResponseHeaders", () => {
     self.isAttachmentResponse.mockReturnValue(true);
     handleResponseHeaders(RESPONSE_DETAILS);
     // captureIfPdfResponse / captureIncomingPdf / markPdfDetected
-    expect(self.recordCapture).toHaveBeenCalledWith(background.captureSession, self.STATUS_SUCCESS, PDF_URL);
+    expect(self.recordCapture).toHaveBeenCalledWith(backgroundListeners.captureSession, self.STATUS_SUCCESS, PDF_URL);
     // captureIfPdfResponse / captureIncomingPdf / reportBrowserDownload
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringContaining(`(${PAGE_NUMBER})`));
     // captureIfPdfResponse / captureIncomingPdf
@@ -187,14 +187,14 @@ describe("handleMessage for a capture link request", () => {
   });
 
   test("captures the link without crashing when there is no capture session", () => {
-    background.captureSession = null;
+    backgroundListeners.captureSession = null;
     handleMessageFromTab({ type: CAPTURE_LINK_MESSAGE_TYPE, doi: JOB_DOI, pdfUrl: PDF_URL });
     // handleCaptureLinkMessage / isPreviouslyVisitedUrl
     expect(self.armCaptureAndNavigate).toHaveBeenCalledWith(JOB_DOI, SENDER_TAB_ID, PDF_URL);
   });
 
   test("skips a link that was already visited", () => {
-    background.captureSession.lastMainUrl = PDF_URL;
+    backgroundListeners.captureSession.lastMainUrl = PDF_URL;
     handleMessageFromTab({ type: CAPTURE_LINK_MESSAGE_TYPE, doi: JOB_DOI, pdfUrl: PDF_URL });
     // handleCaptureLinkMessage / isPreviouslyVisitedUrl
     expect(self.armCaptureAndNavigate).not.toHaveBeenCalled();

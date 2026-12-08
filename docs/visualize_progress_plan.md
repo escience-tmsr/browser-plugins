@@ -1,5 +1,10 @@
 # Add live progress table for the TMSR browser extension: A Plan
 
+> **Note:** this is the original plan, written before the code existed. The code has since
+> changed names and structure, for example `progress.js` became `progress-table.js` and
+> `background.js` became `background-listeners.js`. The current behaviour is described in
+> [default/README.md](../default/README.md).
+
 We want to add a live progress table to the TMSR browser extension. It will mirror
 the existing `doi_downloader/progress.py` + `progress_browser.py` from the `doi-downloader`
 `visualize_progress` branch, adapted to the `default` browser extension. This document is

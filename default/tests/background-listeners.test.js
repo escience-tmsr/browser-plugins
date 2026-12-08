@@ -56,6 +56,7 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+// a comment before a check or a mock gives the path of calls from the tested function to the checked or mocked call
 describe("registerBackgroundListeners", () => {
   test("connects each browser event to its handler", () => {
     registerBackgroundListeners();
@@ -72,31 +73,41 @@ describe("handleResponseHeaders", () => {
     handleResponseHeaders(RESPONSE_DETAILS);
     expect(self.isCapturingPdfInTab).toHaveBeenCalledWith(background.captureSession, SENDER_TAB_ID);
     expect(self.storeDetailsInSessionData).not.toHaveBeenCalled();
+    // captureIfPdfResponse / captureIncomingPdf
     expect(self.processIncomingPdfData).not.toHaveBeenCalled();
   });
 
   test("stores the details of a response that is not a pdf", () => {
+    // captureIfPdfResponse
     self.isPdfResponse.mockReturnValue(false);
     handleResponseHeaders(RESPONSE_DETAILS);
     expect(self.storeDetailsInSessionData).toHaveBeenCalledWith(background.captureSession, RESPONSE_DETAILS);
+    // captureIfPdfResponse / captureIncomingPdf / markPdfDetected
     expect(background.captureSession.sawPdf).toBe(false);
+    // captureIfPdfResponse / captureIncomingPdf
     expect(self.processIncomingPdfData).not.toHaveBeenCalled();
   });
 
   test("captures a pdf response", () => {
     handleResponseHeaders(RESPONSE_DETAILS);
+    // captureIfPdfResponse / captureIncomingPdf / markPdfDetected
     expect(background.captureSession.sawPdf).toBe(true);
     expect(clearTimeout).toHaveBeenCalledWith(TIMEOUT_ID);
     expect(self.reportStatus).toHaveBeenCalledWith("PDF response detected; capturing…");
     expect(self.recordCapture).toHaveBeenCalledWith(background.captureSession, self.STATUS_SUCCESS, PDF_URL);
+    // captureIfPdfResponse / captureIncomingPdf
     expect(self.processIncomingPdfData).toHaveBeenCalledWith(background.captureSession, RESPONSE_DETAILS);
   });
 
   test("leaves a pdf attachment to the browser download", () => {
+    // captureIfPdfResponse / captureIncomingPdf
     self.isAttachmentResponse.mockReturnValue(true);
     handleResponseHeaders(RESPONSE_DETAILS);
+    // captureIfPdfResponse / captureIncomingPdf / markPdfDetected
     expect(self.recordCapture).toHaveBeenCalledWith(background.captureSession, self.STATUS_SUCCESS, PDF_URL);
+    // captureIfPdfResponse / captureIncomingPdf / reportBrowserDownload
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringContaining(`(${PAGE_NUMBER})`));
+    // captureIfPdfResponse / captureIncomingPdf
     expect(self.processIncomingPdfData).not.toHaveBeenCalled();
   });
 });
@@ -104,41 +115,53 @@ describe("handleResponseHeaders", () => {
 describe("handleMessage", () => {
   test("reports a status message without reporting its receipt", () => {
     handleMessageFromTab({ type: STATUS_MESSAGE_TYPE, text: "searching" });
+    // reportReceivedMessage and handleStatusMessage
     expect(self.reportStatus).toHaveBeenCalledTimes(1);
+    // handleStatusMessage
     expect(self.reportStatus).toHaveBeenCalledWith("status: searching");
   });
 
   test("answers a progress request with the progress table", async () => {
+    // handleGetProgressMessage
     await expect(handleMessageFromTab({ type: GET_PROGRESS_MESSAGE_TYPE })).resolves.toEqual({ html: "<table></table>" });
+    // reportReceivedMessage
     expect(self.reportStatus).not.toHaveBeenCalled();
   });
 
   test("records the progress sent by a content script", async () => {
     const progressMessage = { type: RECORD_PROGRESS_MESSAGE_TYPE, stage: "page", doi: JOB_DOI };
+    // handleRecordProgressMessage
     await expect(handleMessageFromTab(progressMessage)).resolves.toBeUndefined();
     expect(self.recordContentProgress).toHaveBeenCalledWith(progressMessage);
+    // reportReceivedMessage
     expect(self.reportStatus).not.toHaveBeenCalled();
   });
 
   test("answers a tab id request with the id of the sender's tab", async () => {
+    // handleTabIdRequestMessage / readSenderTabId
     await expect(handleMessageFromTab({ type: TAB_ID_REQUEST_MESSAGE_TYPE })).resolves.toEqual({ tabId: SENDER_TAB_ID });
     await expect(handleMessage({ type: TAB_ID_REQUEST_MESSAGE_TYPE }, {})).resolves.toEqual({ tabId: null });
+    // reportReceivedMessage
     expect(self.reportStatus).not.toHaveBeenCalled();
   });
 
   test("starts a job and reports the receipt", () => {
     handleMessageFromTab({ type: START_JOB_MESSAGE_TYPE, doi: JOB_DOI });
+    // reportReceivedMessage
     expect(self.reportStatus).toHaveBeenCalledWith(`received message: ${START_JOB_MESSAGE_TYPE}`);
+    // handleStartJobMessage
     expect(self.startJob).toHaveBeenCalledWith(JOB_DOI);
   });
 
   test("saves the download log", () => {
     handleMessageFromTab({ type: SAVE_LOG_MESSAGE_TYPE });
+    // handleSaveLogMessage
     expect(self.saveLog).toHaveBeenCalledWith("");
   });
 
   test("arms a capture for the tab in the message", () => {
     handleMessageFromTab({ type: ARM_CAPTURE_MESSAGE_TYPE, doi: JOB_DOI, tabId: MESSAGE_TAB_ID });
+    // handleArmCaptureMessage
     expect(self.armCaptureOnly).toHaveBeenCalledWith(JOB_DOI, MESSAGE_TAB_ID);
   });
 
@@ -153,30 +176,37 @@ describe("handleMessage", () => {
 describe("handleMessage for a capture link request", () => {
   test("captures the link in the tab from the message", () => {
     handleMessageFromTab({ type: CAPTURE_LINK_MESSAGE_TYPE, doi: JOB_DOI, tabId: MESSAGE_TAB_ID, pdfUrl: PDF_URL });
+    // handleCaptureLinkMessage
     expect(self.armCaptureAndNavigate).toHaveBeenCalledWith(JOB_DOI, MESSAGE_TAB_ID, PDF_URL);
   });
 
   test("captures the link in the sender's tab when the message has no tab id", () => {
     handleMessageFromTab({ type: CAPTURE_LINK_MESSAGE_TYPE, doi: JOB_DOI, pdfUrl: PDF_URL });
+    // handleCaptureLinkMessage / readSenderTabId
     expect(self.armCaptureAndNavigate).toHaveBeenCalledWith(JOB_DOI, SENDER_TAB_ID, PDF_URL);
   });
 
   test("captures the link without crashing when there is no capture session", () => {
     background.captureSession = null;
     handleMessageFromTab({ type: CAPTURE_LINK_MESSAGE_TYPE, doi: JOB_DOI, pdfUrl: PDF_URL });
+    // handleCaptureLinkMessage / isPreviouslyVisitedUrl
     expect(self.armCaptureAndNavigate).toHaveBeenCalledWith(JOB_DOI, SENDER_TAB_ID, PDF_URL);
   });
 
   test("skips a link that was already visited", () => {
     background.captureSession.lastMainUrl = PDF_URL;
     handleMessageFromTab({ type: CAPTURE_LINK_MESSAGE_TYPE, doi: JOB_DOI, pdfUrl: PDF_URL });
+    // handleCaptureLinkMessage / isPreviouslyVisitedUrl
     expect(self.armCaptureAndNavigate).not.toHaveBeenCalled();
+    // handleCaptureLinkMessage / reportRejectedCaptureLink
     expect(self.reportStatus).toHaveBeenCalledWith(`skipping already processed url: ${PDF_URL}`);
   });
 
   test("reports an error when no tab id is known", () => {
     handleMessage({ type: CAPTURE_LINK_MESSAGE_TYPE, doi: JOB_DOI, pdfUrl: PDF_URL }, {});
+    // handleCaptureLinkMessage / readSenderTabId
     expect(self.armCaptureAndNavigate).not.toHaveBeenCalled();
+    // handleCaptureLinkMessage / reportRejectedCaptureLink
     expect(self.reportStatus).toHaveBeenCalledWith("Cannot download: missing tabId.", true);
   });
 });

@@ -23,7 +23,7 @@ After these steps, the extension can be used for accessing paper PDFs via their 
 1. Access the extension by clicking on the jigsaw puzzle piece logo in the top right of the browser window: ![](../images/puzzle_piece.png "")
 2. A popup window appears, open the extension by clicking on its name: `Default extension`
 3. Fill in a DOI under `DOI` and click the `Process DOI` button. Here is an example DOI from the open access journal [JAIR](https://jair.org): 10.1613/jair.49
-4. There is an option to save a list of successful downloads of a session by clicking the `Save log` button in the extension, left of the `Process DOI` button. The list will be saved in the file `my_table.csv` in the user's Downloads directory.
+4. There is an option to save a list of successful downloads of a session by clicking the `Save Log` button in the extension, left of the `Process DOI` button. The list will be saved in the file `downloaded_pdfs.csv` in the user's Downloads directory.
 
 The extension will open the main web page associated with DOI, look for a button labeled PDF or Download on the page and try to download the PDF linked from the page. If successful, the PDF will be stored in the `Downloads` directory of the browser user with the DOI as name (slashes replaced by underscores). When downloading fails, an error message will be displayed. 
 
@@ -80,32 +80,35 @@ The extension was compared to [Zotero](https://www.zotero.org/) (version 8.0.4) 
 The extension's unit tests use [Jest](https://jestjs.io) and require [Node.js](https://nodejs.org). Run them from this directory (default):
 
 ```bash
-npm install   # first time only
+npm install             # first time only
 npm test
+npm run test:coverage   # the tests with a coverage report
 ```
 
 ## Code sequence diagram
 
-| Source                       |     | Target                            | Task              |
-|------------------------------|-----|-----------------------------------|-------------------|
-| popup                        | ->> | background:  startJob             | Download doi page |
-| doi page                     | ->> | content-script: maybeRunJob       |                   |
-| maybeRunJob                  | ->> | content-script: performAction     | Find PDF button   |
-| performAction                | ->> | send download_pdf_via_tab_capture |                   |
-| download_pdf_via_tab_capture | ->> | background: armCaptureAndNavigate | Load web page     |
-| web page                     | ->> | background: onHeadersReceived     | Checks for PDF    |
-| web page                     | ->> | content-script: maybeRunJob       |                   |
+| Source                         |     | Target                                | Task                    |
+|--------------------------------|-----|---------------------------------------|-------------------------|
+| popup                          | ->> | background: startJob                  | Open DOI page           |
+| doi page                       | ->> | content-script: runStoredJob          |                         |
+| runStoredJob                   | ->> | content-script: followPdfLinkOrButton | Find PDF link or button |
+| followPdfLinkOrButton (link)   | ->> | send download_pdf_via_tab_capture     |                         |
+| download_pdf_via_tab_capture   | ->> | background: armCaptureAndNavigate     | Load web page           |
+| followPdfLinkOrButton (button) | ->> | send arm_capture_for_tab              | Click button            |
+| arm_capture_for_tab            | ->> | background: armCaptureOnly            | Wait for web page       |
+| web page                       | ->> | background: handleResponseHeaders     | Check for PDF           |
+| web page                       | ->> | content-script: runStoredJob          |                         |
 
 The progress table is updated along the way:
 
-| Source                       |     | Target                            | Task                          |
-|------------------------------|-----|-----------------------------------|-------------------------------|
-| background: startJob         | ->> | status tab                        | Open status tab, seed row     |
-| content-script: maybeRunJob  | ->> | background: recordContentProgress | Record "Page loaded"            |
-| content-script: performAction| ->> | background: recordContentProgress | Record "Link found/not found"   |
-| background: onHeadersReceived, armCaptureBase | ->> | background: recordCapture | Record "Captured result" |
-| background: downloads.onChanged | ->> | background: recordDownload     | Record "Saved file"             |
-| background: record functions | ->> | status tab                        | Send updated table            |
+| Source                                                                        |     | Target                            | Task                                    |
+|-------------------------------------------------------------------------------|-----|-----------------------------------|-----------------------------------------|
+| background: startJob                                                          | ->> | status tab                        | Open status tab, seed row               |
+| content-script: runStoredJob                                                  | ->> | background: recordContentProgress | Record "Page loaded"                    |
+| content-script: followPdfLinkOrButton                                         | ->> | background: recordContentProgress | Record "Link found/not found"           |
+| background: handleResponseHeaders, handleCaptureTimeout, closePreviousCapture | ->> | background: recordCapture         | Record "Captured result"                |
+| background: processIncomingPdfData, processDownloadChange                     | ->> | background: recordDownload        | Record "Saved file"                     |
+| background: recordProgressStage                                               | ->> | status tab                        | Send updated table (sendProgressUpdate) |
 
 ## Links
 

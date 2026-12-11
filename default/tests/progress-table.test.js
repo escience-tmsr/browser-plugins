@@ -135,10 +135,10 @@ describe("renderProgressTableHtml", () => {
   });
 
   test("shows a stage's status before its result, separated by a colon", () => {
-    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PDF_DOWNLOAD, STATUS_SUCCESS, PDF_FILENAME);
     const tableHtml = progressTable.renderProgressTableHtml();
-    // renderRowHtml / renderStageCell / combineStatusAndResult / chooseSeparator
-    expect(tableHtml).toContain(`<div class="stage-summary">${STATUS_SUCCESS}: ${PAGE_URL}</div>`);
+    // renderRowHtml / renderStageCell / addSeparator
+    expect(tableHtml).toContain(`<div class="stage-summary">${STATUS_SUCCESS}: ${PDF_FILENAME}</div>`);
   });
 
   test("puts a stage's whole text in a tooltip, for text cut off in the table", () => {
@@ -149,16 +149,39 @@ describe("renderProgressTableHtml", () => {
   });
 
   test("shows a status's explanation between brackets", () => {
-    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, `${STATUS_ACCESS_ERROR}: page did not load`, PAGE_URL);
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PDF_DOWNLOAD, `${STATUS_ACCESS_ERROR}: download cancelled`, PDF_FILENAME);
     const tableHtml = progressTable.renderProgressTableHtml();
-    // renderRowHtml / renderStageCell / combineStatusAndResult / putExplanationInBrackets
-    expect(tableHtml).toContain(`<div class="stage-summary">${STATUS_ACCESS_ERROR} (page did not load): ${PAGE_URL}</div>`);
+    // renderRowHtml / renderStageCell / putExplanationInBrackets
+    expect(tableHtml).toContain(`<div class="stage-summary">${STATUS_ACCESS_ERROR} (download cancelled): ${PDF_FILENAME}</div>`);
+  });
+
+  test("makes a web address a link that opens in a new tab", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    const tableHtml = progressTable.renderProgressTableHtml();
+    // renderRowHtml / renderStageCell / renderFilledStageCell / renderResult / renderLink
+    expect(tableHtml).toContain(
+      `<div class="stage-summary">${STATUS_SUCCESS}: <a href="${PAGE_URL}" target="_blank" rel="noopener noreferrer">${PAGE_URL}</a></div>`);
+  });
+
+  test("escapes the address of a link", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, UNSAFE_URL);
+    const tableHtml = progressTable.renderProgressTableHtml();
+    // renderRowHtml / renderStageCell / renderFilledStageCell / renderResult / renderLink
+    expect(tableHtml).toContain('<a href="http://a?x=1&amp;y=2" target="_blank" rel="noopener noreferrer">http://a?x=1&amp;y=2</a>');
+  });
+
+  test("keeps a result that is not a web address as text, so that no other kind of address can run", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, "javascript:alert(1)");
+    const tableHtml = progressTable.renderProgressTableHtml();
+    // renderRowHtml / renderStageCell / renderFilledStageCell / renderResult
+    expect(tableHtml).toContain(`<div class="stage-summary">${STATUS_SUCCESS}: javascript:alert(1)</div>`);
+    expect(tableHtml).not.toContain("<a ");
   });
 
   test("shows only the status when a stage has no result", () => {
     progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PDF_LINK, STATUS_NOT_FOUND, null);
     const tableHtml = progressTable.renderProgressTableHtml();
-    // renderRowHtml / renderStageCell / combineStatusAndResult / chooseSeparator
+    // renderRowHtml / renderStageCell / addSeparator
     expect(tableHtml).toContain(`<div class="stage-summary">${STATUS_NOT_FOUND}</div>`);
   });
 
@@ -189,7 +212,7 @@ describe("renderProgressTableHtml", () => {
     progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PDF_LINK, STATUS_NOT_FOUND, null);
     progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PDF_CAPTURE, `${STATUS_ACCESS_ERROR}: blocked by robots.txt`, PDF_URL);
     const tableHtml = progressTable.renderProgressTableHtml();
-    // renderRowHtml / renderStageCell / combineStatusAndResult / putExplanationInBrackets
+    // renderRowHtml / renderStageCell / putExplanationInBrackets
     expect(tableHtml).toContain(STATUS_NOT_FOUND);
     expect(tableHtml).toContain(`${STATUS_ACCESS_ERROR} (blocked by robots.txt): ${PDF_URL}`);
     // renderRowHtml / renderStageCell / renderFilledStageCell / chooseStatusClass

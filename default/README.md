@@ -1,6 +1,6 @@
-# Default browser extension
+# TMSR DOI Downloader
 
-This browser extension reads a DOI and tries to download the PDF of the paper associated with the DOI. The advantage of using the extension is that paper PDFs can be retrieved semi-automatically when the browser user has gained access rights to the papers via another tab in the browser. The word *default* in the title refers to the extension not being developed with a specific target website in mind. PDFs of papers will be stored in a session folder in the user's `Downloads` directory. 
+This browser extension reads a DOI and tries to download the PDF of the paper associated with the DOI. The advantage of using the extension is that paper PDFs can be retrieved semi-automatically when the browser user has gained access rights to the papers via another tab in the browser. The extension is in the folder `default` because it was not developed with a specific target website in mind. PDFs of papers will be stored in a session folder in the user's `Downloads` directory. 
 
 ## Usage
 

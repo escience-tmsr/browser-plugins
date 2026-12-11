@@ -1,5 +1,12 @@
 # Record PDFs the user downloads by hand from the status table: A Plan
 
+> **Note:** this plan was implemented in PRs #58 and #59, and changed later by PR #68.
+> Since then the extension saves a copy of each PDF that shows up in a watched tab, in
+> the session folder, and no longer recognises the user's own saves: the parts about
+> the status `viewed, not downloaded yet` and about matching the user's downloads to
+> their tabs (in sections 2, 3 and 4) no longer apply.
+> The current behaviour is described in [default/README.md](../default/README.md).
+
 When the extension cannot get a PDF by itself, the progress table often shows where to
 find it. For example, for DOI 10.1016/j.artint.2021.103535 the extension reaches
 linkinghub.elsevier.com, which forwards to ScienceDirect; ScienceDirect's robots.txt

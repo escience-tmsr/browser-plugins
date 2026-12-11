@@ -27,6 +27,8 @@ After these steps, the extension can be used for accessing paper PDFs via their 
 
 The extension will open the main web page associated with DOI, look for a button labeled PDF or Download on the page and try to download the PDF linked from the page. If successful, the PDF will be stored in the `Downloads` directory of the browser user with the DOI as name (slashes replaced by underscores). When downloading fails, an error message will be displayed. 
 
+Before visiting a page, the extension checks the website's robots.txt file, following [RFC 9309](https://www.rfc-editor.org/rfc/rfc9309), and does not visit pages that robots.txt disallows. A website whose robots.txt cannot be read (a server error, no answer within 10 seconds, or an HTML page instead of the file) is not visited at all. A website without a robots.txt file may be visited completely.
+
 ### Status table
 
 The popup closes as soon as another tab gets the focus, so the extension shows its progress in a separate status tab. Clicking `Process DOI` opens this tab (or brings it to the front if it is already open), opens the DOI's web page in a background tab, so the status tab stays in view, and closes the popup. The status tab can also be opened without processing a DOI, with the `Open status table` button in the popup.
@@ -34,9 +36,9 @@ The popup closes as soon as another tab gets the focus, so the extension shows i
 The status tab contains:
 
 * **A progress table** with one row per web page visited for a DOI. A DOI can take more than one row, for example when its PDF link leads to a viewer page that has its own download link. For each page, the table shows the result of four stages, each with a status and a result:
-  * *publisher page*: did the page load (result: its URL)?
+  * *publisher page*: did the page load (result: its URL)? A page that robots.txt disallows is shown as `ACCESS_ERROR (blocked by robots.txt)`, or as `ACCESS_ERROR (robots.txt unreachable)` when the website's robots.txt could not be read, with the blocked URL as result.
   * *pdf link*: was a link or button containing "PDF" or "download" found on the page (result: the link's URL; empty for a button, which has no URL of its own)?
-  * *pdf capture*: did following the link or clicking the button give a PDF (result: the URL it came from)?
+  * *pdf capture*: did following the link or clicking the button give a PDF (result: the URL it came from)? A link, button or page that leads to a page disallowed by robots.txt is shown here as blocked too, with the blocked URL as result.
   * *pdf download*: was the PDF saved (result: the file name)? A download that is cancelled or breaks off is shown as `ACCESS_ERROR` with the reason.
 
   The status is `SUCCESS` (green), `NOT_FOUND` or `ACCESS_ERROR` (red, followed by the reason), `SKIPPED` (gray, for a link that led to another web page instead of a PDF) or `PENDING` (light blue, still waiting). A new row first appears as `PENDING: waiting for the page to load` while the DOI's page is loading; if the page has not loaded after 30 seconds, it is marked `ACCESS_ERROR: page did not load`.
@@ -52,6 +54,8 @@ The table is kept by the extension's background script, so closing and reopening
 * One DOI is processed at a time. Starting a new DOI while another is still being processed stops the first one.
 * When a button (not a link) opens the PDF in a new tab, the extension does not capture it; the capture is reported as failed after 15 seconds.
 * When the same DOI is processed twice, the second run overwrites the first run's table cells only where it records something new.
+* robots.txt files are kept for 24 hours (10 minutes when they could not be read), so changes to a website's robots.txt may take a day to have effect.
+* When a page moves on by itself (with a script or a meta refresh) to a page that robots.txt disallows, Firefox stays on the first page.
 * Firefox may open a saved PDF in a new tab (setting: Settings, Applications, Portable Document Format), which moves the status tab out of view.
 
 ## Evaluation
@@ -96,6 +100,7 @@ npm run test:coverage   # the tests with a coverage report
 | download_pdf_via_tab_capture   | ->> | background: armCaptureAndNavigate     | Load web page           |
 | followPdfLinkOrButton (button) | ->> | send arm_capture_for_tab              | Click button            |
 | arm_capture_for_tab            | ->> | background: armCaptureOnly            | Wait for web page       |
+| page request                   | ->> | background: checkPageRequest          | Check robots.txt        |
 | web page                       | ->> | background: handleResponseHeaders     | Check for PDF           |
 | web page                       | ->> | content-script: runStoredJob          |                         |
 
@@ -108,6 +113,7 @@ The progress table is updated along the way:
 | content-script: followPdfLinkOrButton                                         | ->> | background: recordContentProgress | Record "Link found/not found"           |
 | background: handleResponseHeaders, handleCaptureTimeout, closePreviousCapture | ->> | background: recordCapture         | Record "Captured result"                |
 | background: processIncomingPdfData, processDownloadChange                     | ->> | background: recordDownload        | Record "Saved file"                     |
+| background: checkPageRequest                                                  | ->> | background: recordProgressStage   | Record "Blocked by robots.txt"          |
 | background: recordProgressStage                                               | ->> | status tab                        | Send updated table (sendProgressUpdate) |
 
 ## Links

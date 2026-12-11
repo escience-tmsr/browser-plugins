@@ -1,9 +1,9 @@
 const {
   CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON,
-  armCapture, armCaptureAndNavigate, armCaptureOnly, isAttachmentResponse, isCapturingPdfInTab, isPaywallUrl,
-  isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture, recordCaptureFailure,
-  recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi, saveLog,
-  sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
+  armCapture, armCaptureAndNavigate, armCaptureOnly, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
+  isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
+  recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
+  saveLog, sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
 } = require("../src/background.functions");
 const {
   STATUS_SUCCESS, STATUS_NOT_FOUND, STATUS_ACCESS_ERROR, STATUS_SKIPPED, STATUS_PENDING,
@@ -18,6 +18,10 @@ const TAB_ID = 123;
 const PROGRESS_TABLE_HTML = "<table></table>";
 
 const PDF_FILENAME = "10.1234_doi.pdf";
+const BLOCKED_URL = "https://publisher.example/pdf/1.pdf";
+const ROBOTS_BLOCK_REASON = "blocked by robots.txt";
+const BLOCK_STATUS = `${STATUS_ACCESS_ERROR}: ${ROBOTS_BLOCK_REASON}`;
+const CAPTURE_PAGE_NUMBER = 2;
 const OTHER_SESSION = { doi: "10.1234/other", pageNumber: 3 };
 const OTHER_PDF_FILENAME = "10.1234_other.pdf";
 
@@ -61,19 +65,31 @@ afterEach(() => {
 describe("startJob", () => {
   beforeEach(() => {
     jest.useFakeTimers();
-    // startJobForDoi / openDoiPageInBackgroundTab
-    global.browser.tabs = { create: jest.fn().mockResolvedValue({ id: TAB_ID }) };
+    // startJobForDoi / openDoiPageInBackgroundTab and startJobForDoi / openDoiPageInBackgroundTab / startJobInTab
+    global.browser.tabs = {
+      create: jest.fn().mockResolvedValue({ id: TAB_ID }),
+      update: jest.fn().mockResolvedValue({ id: TAB_ID }),
+    };
     // startJobForDoi / openDoiPageInBackgroundTab / storeJobForTab
     global.browser.storage = { local: { set: jest.fn().mockResolvedValue(undefined) } };
   });
 
   test("opens the DOI page and stores the job for its tab", async () => {
     await startJob(DOI);
-    // startJobForDoi / openDoiPageInBackgroundTab / storeJobForTab
+    // startJobForDoi / openDoiPageInBackgroundTab / startJobInTab / storeJobForTab
     const [storedValues] = browser.storage.local.set.mock.calls[0];
     expect(storedValues.job).toEqual(expect.objectContaining({ url: DOI_URL, doi: DOI, tabId: TAB_ID }));
+    // startJobForDoi / openDoiPageInBackgroundTab / startJobInTab
+    expect(browser.tabs.update).toHaveBeenCalledWith(TAB_ID, { url: DOI_URL });
+  });
+
+  test("stores the job before the DOI page is requested, so the robots.txt check recognises the tab", async () => {
+    await startJob(DOI);
     // startJobForDoi / openDoiPageInBackgroundTab
-    expect(browser.tabs.create).toHaveBeenCalledWith(expect.objectContaining({ url: DOI_URL }));
+    expect(browser.tabs.create).toHaveBeenCalledWith(expect.objectContaining({ url: "about:blank" }));
+    // startJobForDoi / openDoiPageInBackgroundTab / startJobInTab / storeJobForTab and
+    // startJobForDoi / openDoiPageInBackgroundTab / startJobInTab
+    expect(browser.storage.local.set.mock.invocationCallOrder[0]).toBeLessThan(browser.tabs.update.mock.invocationCallOrder[0]);
   });
 
   test("opens the status tab and keeps it in view", async () => {
@@ -89,9 +105,9 @@ describe("startJob", () => {
     self.openOrFocusStatusTab.mockRejectedValue(new Error("no tabs"));
     await startJob(DOI);
     await Promise.resolve();  // let the rejection handler run
-    // startJobForDoi / openDoiPageInBackgroundTab
-    expect(browser.tabs.create).toHaveBeenCalledWith(expect.objectContaining({ url: DOI_URL }));
-    // startJobForDoi / openDoiPageInBackgroundTab / storeJobForTab
+    // startJobForDoi / openDoiPageInBackgroundTab / startJobInTab
+    expect(browser.tabs.update).toHaveBeenCalledWith(TAB_ID, { url: DOI_URL });
+    // startJobForDoi / openDoiPageInBackgroundTab / startJobInTab / storeJobForTab
     expect(browser.storage.local.set).toHaveBeenCalledTimes(1);
     // startJobForDoi / showStatusTable
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching("^Could not open status table"), true);
@@ -807,6 +823,101 @@ describe("processDownloadChange", () => {
     expect(self.recordStage).not.toHaveBeenCalled();
     // recordFinishedDownload / endCaptureSession
     expect(global.captureSession).not.toBe(null);
+  });
+});
+
+describe("checkPageRequest", () => {
+  const BLOCKED_REQUEST = { tabId: TAB_ID, url: BLOCKED_URL };
+
+  beforeEach(() => {
+    // readJobFromStorage
+    global.browser.storage = { local: { get: jest.fn().mockResolvedValue({ job: { doi: DOI, tabId: TAB_ID } }) } };
+    // checkJobPageRequest
+    self.checkRobotsAccess = jest.fn().mockResolvedValue({ accessAllowed: false, blockReason: ROBOTS_BLOCK_REASON });
+  });
+
+  test("allows a request in another tab without checking robots.txt", async () => {
+    await expect(checkPageRequest({ tabId: TAB_ID + 1, url: BLOCKED_URL })).resolves.toEqual({});
+    // checkJobPageRequest
+    expect(self.checkRobotsAccess).not.toHaveBeenCalled();
+  });
+
+  test("allows a request when no job is stored", async () => {
+    // readJobFromStorage
+    browser.storage.local.get.mockResolvedValue({});
+    await expect(checkPageRequest(BLOCKED_REQUEST)).resolves.toEqual({});
+    // checkJobPageRequest
+    expect(self.checkRobotsAccess).not.toHaveBeenCalled();
+  });
+
+  test("allows a request in the job's tab that robots.txt allows", async () => {
+    // checkJobPageRequest
+    self.checkRobotsAccess.mockResolvedValue({ accessAllowed: true, blockReason: null });
+    await expect(checkPageRequest(BLOCKED_REQUEST)).resolves.toEqual({});
+    // checkJobPageRequest
+    expect(self.checkRobotsAccess).toHaveBeenCalledWith(BLOCKED_URL);
+    // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / recordPageBlock / recordProgressStage
+    expect(self.recordStage).not.toHaveBeenCalled();
+  });
+
+  test("cancels a request that robots.txt blocks and reports it", async () => {
+    await expect(checkPageRequest(BLOCKED_REQUEST)).resolves.toEqual({ cancel: true });
+    // checkJobPageRequest / blockPageRequest
+    expect(self.reportStatus).toHaveBeenCalledWith(`🚫 Not visiting ${BLOCKED_URL}: ${ROBOTS_BLOCK_REASON}`, true);
+  });
+
+  test("records a block of a waiting capture in its capture stage and ends the capture", async () => {
+    jest.useFakeTimers();
+    const captureTimeoutHandler = jest.fn();
+    const captureTimeoutId = setTimeout(captureTimeoutHandler, CAPTURE_TIMEOUT_MS);
+    global.captureSession = { doi: DOI, pageNumber: CAPTURE_PAGE_NUMBER, sawPdf: false, timeoutId: captureTimeoutId };
+    await checkPageRequest(BLOCKED_REQUEST);
+    jest.advanceTimersByTime(CAPTURE_TIMEOUT_MS);
+    // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / recordCaptureBlock / recordCaptureFailure /
+    // recordCapture / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, CAPTURE_PAGE_NUMBER, STAGE_PDF_CAPTURE, BLOCK_STATUS, BLOCKED_URL);
+    // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / recordCaptureBlock
+    expect(captureTimeoutHandler).not.toHaveBeenCalled();
+    // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / recordCaptureBlock / endCaptureSession
+    expect(global.captureSession).toBeNull();
+  });
+
+  test("records a block of a request that a page started in the capture stage of that page's row", async () => {
+    global.jobPageCounter = 1;
+    await checkPageRequest({ ...BLOCKED_REQUEST, originUrl: "https://linkinghub.example/retrieve/1" });
+    // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, 2, STAGE_PDF_CAPTURE, BLOCK_STATUS, BLOCKED_URL);
+    expect(self.recordStage).toHaveBeenCalledTimes(1);
+  });
+
+  test("leaves a capture that already saw its PDF alone", async () => {
+    const finishedSession = { doi: DOI, pageNumber: CAPTURE_PAGE_NUMBER, sawPdf: true, timeoutId: null };
+    global.captureSession = finishedSession;
+    await checkPageRequest({ ...BLOCKED_REQUEST, originUrl: "https://publisher.example/pdf/1.pdf" });
+    // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PDF_CAPTURE, BLOCK_STATUS, BLOCKED_URL);
+    expect(global.captureSession).toBe(finishedSession);
+  });
+
+  test("records a block of the DOI page in the row waiting for it, without a later page-load failure", async () => {
+    jest.useFakeTimers();
+    startPageLoadWatch(DOI, DOI_URL);
+    self.recordStage.mockClear();
+    await checkPageRequest({ ...BLOCKED_REQUEST, originUrl: "moz-extension://extension-id/background.html" });
+    jest.advanceTimersByTime(PAGE_LOAD_TIMEOUT_MS);
+    // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / recordPageBlock / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PUBLISHER_PAGE, BLOCK_STATUS, BLOCKED_URL);
+    expect(self.recordStage).toHaveBeenCalledTimes(1);
+    // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / recordPageBlock / cancelPageLoadTimeout
+    expect(global.pageLoadTimeoutId).toBeNull();
+  });
+
+  test("records a block after the page has loaded in the page stage of a new row", async () => {
+    await checkPageRequest(BLOCKED_REQUEST);
+    // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / recordPageBlock / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, 2, STAGE_PUBLISHER_PAGE, BLOCK_STATUS, BLOCKED_URL);
+    // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / recordPageBlock
+    expect(global.jobPageCounter).toBe(1);
   });
 });
 

@@ -19,6 +19,7 @@
     "scripts": ["src/status-report.js",
                 "src/progress-table.js",
                 "src/status-view.js",
+                "src/robots-txt.js",
                 "src/background.functions.js",
                 "background-listeners.js"],
     "persistent": false

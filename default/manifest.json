@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "TMSR DOI Downloader",
-  "version": "2.2",
+  "version": "4.0",
   "description": "Downloads the PDFs of papers from their DOIs, from a single DOI or a list.",
   "permissions": [
     "tabs",

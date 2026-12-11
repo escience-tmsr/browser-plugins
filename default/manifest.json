@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
-  "name": "Default extension",
+  "name": "TMSR DOI Downloader",
   "version": "2.2",
-  "description": "Open a URL, find a link/button containing a phrase, and open the linked page.",
+  "description": "Downloads the PDFs of papers from their DOIs, from a single DOI or a list.",
   "permissions": [
     "tabs",
     "storage",
@@ -12,7 +12,7 @@
     "<all_urls>"
   ],
   "browser_action": {
-    "default_title": "Default extension"
+    "default_title": "TMSR DOI Downloader"
   },
   "background": {
     "scripts": ["src/status-report.js",

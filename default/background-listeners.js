@@ -2,7 +2,7 @@ const GET_PROGRESS_MESSAGE_TYPE = "get-progress";
 const RECORD_PROGRESS_MESSAGE_TYPE = "record-progress";
 const TAB_ID_REQUEST_MESSAGE_TYPE = "what-is-my-tabid";
 // STATUS_MESSAGE_TYPE defined in src/status-report.js, and WATCH_MANUAL_TAB_MESSAGE_TYPE and
-// PROGRESS_CSV_REQUEST_MESSAGE_TYPE in src/status-view.js, all loaded via manifest.json
+// SAVE_PROGRESS_CSV_MESSAGE_TYPE in src/status-view.js, all loaded via manifest.json
 const UNREPORTED_MESSAGE_TYPES = new Set([
   STATUS_MESSAGE_TYPE, GET_PROGRESS_MESSAGE_TYPE, RECORD_PROGRESS_MESSAGE_TYPE, TAB_ID_REQUEST_MESSAGE_TYPE,
 ]);
@@ -18,7 +18,7 @@ const MESSAGE_HANDLERS = new Map([
   [ARM_CAPTURE_MESSAGE_TYPE, handleArmCaptureMessage],
   [CAPTURE_LINK_MESSAGE_TYPE, handleCaptureLinkMessage],
   [WATCH_MANUAL_TAB_MESSAGE_TYPE, handleWatchManualTabMessage],
-  [PROGRESS_CSV_REQUEST_MESSAGE_TYPE, handleProgressCsvRequestMessage],
+  [SAVE_PROGRESS_CSV_MESSAGE_TYPE, handleSaveProgressCsvMessage],
 ]);
 
 const PAGE_REQUESTS_FILTER = { urls: ["<all_urls>"], types: ["main_frame"] };
@@ -49,22 +49,25 @@ function registerBackgroundListeners() {
 function handleResponseHeaders(responseDetails) {
   if (self.isCapturingPdfInTab(captureSession, responseDetails.tabId)) {
     self.storeDetailsInSessionData(captureSession, responseDetails);
-    captureIfPdfResponse(responseDetails);
+    return captureIfPdfResponse(responseDetails);
   }
 }
 
 function captureIfPdfResponse(responseDetails) {
   if (self.isPdfResponse(responseDetails)) {
-    captureIncomingPdf(responseDetails);
+    return captureIncomingPdf(responseDetails);
   }
 }
 
+// Firefox saves a forced download of a page itself, in a folder the extension cannot choose, so it is shown instead;
+// Firefox does not save a forced download that a page loads by itself, such as for its PDF viewer, and neither does the extension
 function captureIncomingPdf(responseDetails) {
   markPdfDetected(responseDetails.url);
-  if (self.isAttachmentResponse(responseDetails)) {
-    reportBrowserDownload();
-  } else {
+  if (!self.isAttachmentResponse(responseDetails)) {
     self.processIncomingPdfData(captureSession, responseDetails);
+  } else if (self.isPageResponse(responseDetails)) {
+    self.processIncomingPdfData(captureSession, responseDetails);
+    return { responseHeaders: self.changeAttachmentToInline(responseDetails.responseHeaders) };
   }
 }
 
@@ -73,11 +76,6 @@ function markPdfDetected(pdfUrl) {
   clearTimeout(captureSession.timeoutId);
   self.reportStatus("PDF response detected; capturing…");
   self.recordCapture(captureSession, self.STATUS_SUCCESS, pdfUrl);
-}
-
-// Firefox cannot filter the data of a response that becomes a download
-function reportBrowserDownload() {
-  self.reportStatus(`Server forces PDF download; will use browser download to avoid duplicate (${captureSession.pageNumber})`);
 }
 
 function handleMessage(message, sender) {
@@ -130,8 +128,8 @@ function handleCaptureLinkMessage(message, sender) {
   }
 }
 
-function handleProgressCsvRequestMessage() {
-  return Promise.resolve({ csv: self.renderProgressCsv() });
+function handleSaveProgressCsvMessage() {
+  return self.saveProgressCsv();
 }
 
 function handleWatchManualTabMessage(message) {

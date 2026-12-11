@@ -2,6 +2,10 @@ const CAPTURE_TIMEOUT_MS = 15000;
 const PAGE_LOAD_TIMEOUT_MS = 30000;
 const PAGE_LOAD_PENDING_REASON = "waiting for the page to load";
 const OBJECT_URL_LIFETIME_MS = 30000;
+const SESSION_FOLDER_PREFIX = "tmsr-";
+const CSV_FILE_NAME_PREFIX = "doi-progress-";
+const CSV_FILE_TYPE = "text/csv";
+const ATTACHMENT_DISPOSITION_PATTERN = /^\s*attachment/i;
 const DOI_RESOLVER_URL = "https://doi.org/";
 const MAX_DOI_LENGTH = 100;
 const SEARCH_PHRASES = ["PDF", "download"];
@@ -23,6 +27,9 @@ const MANUAL_PAGE_LABEL_SUFFIX = " (by hand)";
 const PDF_VIEWER_DOWNLOAD_URL_START = "blob:resource://pdf.js/";
 const CONTENT_DISPOSITION_FILE_NAME_PATTERN = /filename="?([^";]+)"?/i;
 const DUPLICATE_FILE_NAME_SUFFIX_PATTERN = / ?\(\d+\)(?=(\.[^.]*)?$)/;
+
+// the background script starts with the extension, so this is the folder of the session's downloads
+const SESSION_FOLDER_NAME = createSessionFolderName(new Date());
 
 // global variables captureSession, jobPageCounter and pageLoadTimeoutId are declared in background-listeners.js
 // EMPTY_TAB_URL is defined in src/status-view.js, loaded via manifest.json
@@ -273,7 +280,7 @@ function isCapturingPdfInTab(activeSession, tabId) {
 
 // storeDetailsInSessionData is an entry point function
 function storeDetailsInSessionData(activeSession, responseDetails) {
-  if (responseDetails.type === MAIN_FRAME_REQUEST_TYPE) {
+  if (isPageResponse(responseDetails)) {
     activeSession.lastMainUrl = responseDetails.url;
     activeSession.lastMainStatus = responseDetails.statusCode;
     activeSession.lastMainContentType = readHeaderValue(responseDetails, "content-type");
@@ -300,6 +307,24 @@ function isAttachmentResponse(responseDetails) {
   return readHeaderValue(responseDetails, "content-disposition").includes("attachment");
 }
 
+// isPageResponse is an entry point function
+function isPageResponse(responseDetails) {
+  return responseDetails.type === MAIN_FRAME_REQUEST_TYPE;
+}
+
+// changeAttachmentToInline is an entry point function
+function changeAttachmentToInline(responseHeaders) {
+  return responseHeaders.map(changeAttachmentHeaderToInline);
+}
+
+function changeAttachmentHeaderToInline(responseHeader) {
+  if (responseHeader.name.toLowerCase() === "content-disposition") {
+    return { ...responseHeader, value: responseHeader.value.replace(ATTACHMENT_DISPOSITION_PATTERN, "inline") };
+  } else {
+    return responseHeader;
+  }
+}
+
 // processIncomingPdfData is an entry point function
 function processIncomingPdfData(pdfCaptureSession, responseDetails) {
   const pdfFilename = makePdfFilename(pdfCaptureSession.doi);
@@ -324,10 +349,15 @@ function replaceSlashes(doi) {
 async function savePdfChunks(pdfCaptureSession, responseFilter, pdfChunks, pdfFilename) {
   try {
     responseFilter.disconnect();
-    await downloadAsFile(new Blob(pdfChunks, { type: PDF_CONTENT_TYPE }), { filename: pdfFilename, saveAs: false });
+    const pdfBlob = new Blob(pdfChunks, { type: PDF_CONTENT_TYPE });
+    await downloadAsFile(pdfBlob, { filename: createSessionFilePath(pdfFilename), saveAs: false });
   } catch (error) {
     failPdfDownload(pdfCaptureSession, `Saving PDF failed: ${error.message}`, pdfFilename);
   }
+}
+
+function createSessionFilePath(fileName) {
+  return `${SESSION_FOLDER_NAME}/${fileName}`;
 }
 
 async function downloadAsFile(fileBlob, downloadOptions) {
@@ -713,20 +743,44 @@ async function storeManualDownload(downloadId, manualTab) {
   await storeManualDownloads(manualDownloads);
 }
 
+// saveProgressCsv is an entry point function
+async function saveProgressCsv() {
+  const csvFilePath = createSessionFilePath(createCsvFileName(new Date()));
+  const csvBlob = new Blob([self.renderProgressCsv()], { type: CSV_FILE_TYPE });
+  await downloadAsFile(csvBlob, { filename: csvFilePath, saveAs: false, conflictAction: "uniquify" });
+  self.reportStatus(`Saved the progress table to ${csvFilePath}`);
+}
+
+function createCsvFileName(saveDate) {
+  const dateText = [saveDate.getFullYear(), saveDate.getMonth() + 1, saveDate.getDate()].map(formatTwoDigits).join("-");
+  return `${CSV_FILE_NAME_PREFIX}${dateText}.csv`;
+}
+
+// Firefox does not allow colons in file names, so the parts of the time are not separated
+function createSessionFolderName(startDate) {
+  const dateText = [startDate.getFullYear(), startDate.getMonth() + 1, startDate.getDate()].map(formatTwoDigits).join("");
+  const timeText = [startDate.getHours(), startDate.getMinutes(), startDate.getSeconds()].map(formatTwoDigits).join("");
+  return `${SESSION_FOLDER_PREFIX}${dateText}-${timeText}`;
+}
+
+function formatTwoDigits(dateNumber) {
+  return String(dateNumber).padStart(2, "0");
+}
+
 const exportedBackgroundFunctions = {
   armCapture, armCaptureAndNavigate, armCaptureOnly, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
   recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
   sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
   assignManualDownload, forgetManualTab, forgetManualTabsAndDownloads, noticeManualTabResponse, watchManualTab,
-  watchTabOpenedFromManualTab,
+  watchTabOpenedFromManualTab, saveProgressCsv, changeAttachmentToInline, isPageResponse,
 };
 
 /* istanbul ignore next */
 if (typeof module !== "undefined") {
   module.exports = {
-    CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON, OBJECT_URL_LIFETIME_MS,
-    ...exportedBackgroundFunctions,
+    CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON, OBJECT_URL_LIFETIME_MS, SESSION_FOLDER_NAME,
+    createSessionFolderName, ...exportedBackgroundFunctions,
   };
 }
 /* istanbul ignore next */

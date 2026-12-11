@@ -31,6 +31,8 @@ const PAGE_RESPONSE_LISTENER_OPTIONS = ["responseHeaders"];
 let captureSession = null;
 let jobPageCounter = 0;
 let pageLoadTimeoutId = null;
+let runningJobDoi = null;
+let jobTimeLimitId = null;
 
 // main entry point, called from penultimate line
 function registerBackgroundListeners() {
@@ -74,6 +76,7 @@ function captureIncomingPdf(responseDetails) {
 function markPdfDetected(pdfUrl) {
   captureSession.sawPdf = true;
   clearTimeout(captureSession.timeoutId);
+  self.stopJobTimeLimit();
   self.reportStatus("PDF response detected; capturing…");
   self.recordCapture(captureSession, self.STATUS_SUCCESS, pdfUrl);
 }
@@ -125,6 +128,7 @@ function handleCaptureLinkMessage(message, sender) {
     return self.armCaptureAndNavigate(message.doi, tabId, message.pdfUrl);
   } else {
     reportRejectedCaptureLink(tabId, message.pdfUrl);
+    return self.finishJob(message.doi, "link not followed");
   }
 }
 
@@ -159,6 +163,8 @@ if (typeof module !== "undefined") {
     GET_PROGRESS_MESSAGE_TYPE, RECORD_PROGRESS_MESSAGE_TYPE, TAB_ID_REQUEST_MESSAGE_TYPE,
     START_JOB_MESSAGE_TYPE, ARM_CAPTURE_MESSAGE_TYPE, CAPTURE_LINK_MESSAGE_TYPE,
     get captureSession() { return captureSession; },
+    get runningJobDoi() { return runningJobDoi; },
+    set runningJobDoi(doi) { runningJobDoi = doi; },
     set captureSession(session) { captureSession = session; },
   };
 }

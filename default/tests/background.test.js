@@ -2,7 +2,8 @@ const { EMPTY_TAB_URL } = require("../src/status-view");
 global.EMPTY_TAB_URL = EMPTY_TAB_URL;
 const {
   CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON, OBJECT_URL_LIFETIME_MS, SESSION_FOLDER_NAME,
-  createSessionFolderName, saveProgressCsv, changeAttachmentToInline, isPageResponse,
+  createSessionFolderName, saveProgressCsv, changeAttachmentToInline, isPageResponse, finishJob, stopJobTimeLimit,
+  JOB_TIME_LIMIT_MS,
   armCapture, armCaptureAndNavigate, armCaptureOnly, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
   recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
@@ -51,6 +52,8 @@ function resetBackgroundState() {
   global.captureSession = null;
   global.jobPageCounter = 0;
   global.pageLoadTimeoutId = null;
+  global.runningJobDoi = null;
+  global.jobTimeLimitId = null;
 }
 
 function createManualTab(pdfResponses = []) {
@@ -61,7 +64,7 @@ function createManualTab(pdfResponses = []) {
 function mockStorage(storedValues) {
   global.browser.storage = {
     local: {
-      get: jest.fn((storageKey) => Promise.resolve({ [storageKey]: storedValues[storageKey] })),
+      get: jest.fn((storageKeys) => Promise.resolve(Object.fromEntries([storageKeys].flat().map((storageKey) => [storageKey, storedValues[storageKey]])))),
       set: jest.fn((newValues) => Promise.resolve(Object.assign(storedValues, newValues))),
     },
   };
@@ -638,6 +641,234 @@ describe("isAttachmentResponse", () => {
                                 value: "attachment" } ]
            }))
       .toBe(true);
+  });
+});
+
+describe("finishJob", () => {
+  let storedValues;
+
+  beforeEach(() => {
+    storedValues = { job: { doi: DOI, tabId: TAB_ID } };
+    mockStorage(storedValues);
+    global.runningJobDoi = DOI;
+  });
+
+  test("finishes the running job, reports its outcome and marks its tab as finished", async () => {
+    await finishJob(DOI, "PDF saved");
+    expect(self.reportStatus).toHaveBeenCalledWith("DOI finished: PDF saved");
+    expect(global.runningJobDoi).toBeNull();
+    // markJobFinished
+    expect(storedValues.finishedJobTabId).toBe(TAB_ID);
+  });
+
+  test("ignores the end of a DOI that is not running", async () => {
+    await finishJob("10.1234/other", "PDF saved");
+    expect(self.reportStatus).not.toHaveBeenCalled();
+    expect(global.runningJobDoi).toBe(DOI);
+  });
+
+  test("marks no tab as finished when no job is stored", async () => {
+    delete storedValues.job;
+    await finishJob(DOI, "PDF saved");
+    // markJobFinished
+    expect(storedValues.finishedJobTabId).toBeNull();
+  });
+
+  test("ignores a second end signal of the same DOI", async () => {
+    await finishJob(DOI, "no link or button found");
+    await finishJob(DOI, "no PDF after the link or button");
+    expect(self.reportStatus).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the time limit of a job", () => {
+  const TIME_LIMIT_STATUS = `${STATUS_ACCESS_ERROR}: time limit reached`;
+
+  function mockStageCells(stageCellsByRowAndStage) {
+    // handleJobTimeLimit / recordReachedTimeLimit / findUnfinishedStage
+    self.readStageCells = jest.fn((doi, rowNumber, stageName) => stageCellsByRowAndStage[`${rowNumber}/${stageName}`] ?? null);
+  }
+
+  // the page-load watch of startJob finishes the job after 30 seconds, unless the content script reports the page
+  async function startJobWithLoadedPage() {
+    await startJob(DOI);
+    recordContentProgress({ stage: "page", doi: DOI, url: DOI_URL });
+    self.recordStage.mockClear();
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    // startJobForDoi / openDoiPageInBackgroundTab
+    global.browser.tabs = { create: jest.fn().mockResolvedValue({ id: TAB_ID }), update: jest.fn().mockResolvedValue({ id: TAB_ID }) };
+    // startJobForDoi / openDoiPageInBackgroundTab / startJobInTab / storeJobForTab and finishJob / markJobFinished
+    mockStorage({});
+  });
+
+  test("finishes a job that has not finished in time, and records it in the first unfinished stage of its row", async () => {
+    mockStageCells({ [`1/${STAGE_PUBLISHER_PAGE}`]: { stageStatus: STATUS_SUCCESS, stageResult: DOI_URL } });
+    await startJobWithLoadedPage();
+    jest.advanceTimersByTime(JOB_TIME_LIMIT_MS);
+    // startJobForDoi / startJobTimeLimit / handleJobTimeLimit / recordReachedTimeLimit / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PDF_LINK, TIME_LIMIT_STATUS, null);
+    // startJobForDoi / startJobTimeLimit / handleJobTimeLimit / finishJob
+    expect(self.reportStatus).toHaveBeenCalledWith("DOI finished: time limit reached");
+  });
+
+  test("does not finish a job before its time limit", async () => {
+    await startJobWithLoadedPage();
+    jest.advanceTimersByTime(JOB_TIME_LIMIT_MS - 1);
+    // startJobForDoi / startJobTimeLimit / handleJobTimeLimit / finishJob
+    expect(global.runningJobDoi).toBe(DOI);
+  });
+
+  test("keeps the result of a stage that is still pending", async () => {
+    mockStageCells({ [`1/${STAGE_PUBLISHER_PAGE}`]: { stageStatus: `${STATUS_PENDING}: waiting`, stageResult: DOI_URL } });
+    await startJobWithLoadedPage();
+    jest.advanceTimersByTime(JOB_TIME_LIMIT_MS);
+    // startJobForDoi / startJobTimeLimit / handleJobTimeLimit / recordReachedTimeLimit / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PUBLISHER_PAGE, TIME_LIMIT_STATUS, DOI_URL);
+  });
+
+  test("records the time limit in the row of a capture that is waiting", async () => {
+    mockStageCells({ [`2/${STAGE_PUBLISHER_PAGE}`]: { stageStatus: STATUS_SUCCESS, stageResult: DOI_URL },
+                     [`2/${STAGE_PDF_LINK}`]: { stageStatus: STATUS_SUCCESS, stageResult: null } });
+    await startJobWithLoadedPage();
+    global.captureSession = { doi: DOI, pageNumber: 2, sawPdf: false };
+    jest.advanceTimersByTime(JOB_TIME_LIMIT_MS);
+    // startJobForDoi / startJobTimeLimit / handleJobTimeLimit / recordReachedTimeLimit / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, 2, STAGE_PDF_CAPTURE, TIME_LIMIT_STATUS, null);
+  });
+
+  test("records nothing in a row whose stages have all finished", async () => {
+    const finishedCells = { stageStatus: STATUS_SUCCESS, stageResult: null };
+    mockStageCells({ [`1/${STAGE_PUBLISHER_PAGE}`]: finishedCells, [`1/${STAGE_PDF_LINK}`]: finishedCells,
+                     [`1/${STAGE_PDF_CAPTURE}`]: finishedCells, [`1/${STAGE_PDF_DOWNLOAD}`]: finishedCells });
+    await startJobWithLoadedPage();
+    jest.advanceTimersByTime(JOB_TIME_LIMIT_MS);
+    // startJobForDoi / startJobTimeLimit / handleJobTimeLimit / recordReachedTimeLimit / recordProgressStage
+    expect(self.recordStage).not.toHaveBeenCalled();
+    // startJobForDoi / startJobTimeLimit / handleJobTimeLimit / finishJob
+    expect(self.reportStatus).toHaveBeenCalledWith("DOI finished: time limit reached");
+  });
+
+  test("does not count the time after a PDF was detected", async () => {
+    await startJobWithLoadedPage();
+    stopJobTimeLimit();
+    jest.advanceTimersByTime(JOB_TIME_LIMIT_MS);
+    // startJobForDoi / startJobTimeLimit / handleJobTimeLimit / finishJob
+    expect(global.runningJobDoi).toBe(DOI);
+  });
+
+  test("stops when the job finishes", async () => {
+    await startJobWithLoadedPage();
+    await finishJob(DOI, "PDF saved");
+    self.reportStatus.mockClear();
+    jest.advanceTimersByTime(JOB_TIME_LIMIT_MS);
+    // startJobForDoi / startJobTimeLimit / handleJobTimeLimit / finishJob
+    expect(self.reportStatus).not.toHaveBeenCalledWith("DOI finished: time limit reached");
+  });
+});
+
+describe("the ends of a job", () => {
+  const BLOCKED_REQUEST = { tabId: TAB_ID, url: BLOCKED_URL };
+
+  beforeEach(() => {
+    // finishJob / markJobFinished
+    mockStorage({ job: { doi: DOI, tabId: TAB_ID } });
+    global.runningJobDoi = DOI;
+  });
+
+  test("a page that did not load", () => {
+    jest.useFakeTimers();
+    startPageLoadWatch(DOI, DOI_URL);
+    jest.advanceTimersByTime(PAGE_LOAD_TIMEOUT_MS);
+    // markPageLoadFailed / finishJob
+    expect(self.reportStatus).toHaveBeenCalledWith("DOI finished: page did not load");
+  });
+
+  test("a page without a link or button", () => {
+    recordContentProgress({ stage: "pdf-link", doi: DOI, found: false, url: null });
+    // finishJobWithoutLink / finishJob
+    expect(self.reportStatus).toHaveBeenCalledWith("DOI finished: no link or button found");
+  });
+
+  test("but not a page with a link or button", () => {
+    recordContentProgress({ stage: "pdf-link", doi: DOI, found: true, url: BLOCKED_URL });
+    // finishJobWithoutLink / finishJob
+    expect(global.runningJobDoi).toBe(DOI);
+  });
+
+  test("a link or button without a PDF", () => {
+    jest.useFakeTimers();
+    armCapture(DOI, TAB_ID, BLOCKED_URL);
+    jest.advanceTimersByTime(CAPTURE_TIMEOUT_MS);
+    // startCaptureTimeout / handleCaptureTimeout / finishJob
+    expect(self.reportStatus).toHaveBeenCalledWith("DOI finished: no PDF after the link or button");
+  });
+
+  test("a saved PDF", async () => {
+    global.browser.downloads = { search: jest.fn().mockResolvedValue([{ id: 1, mime: "application/pdf", filename: "/d/a.pdf", url: "" }]) };
+    global.captureSession = { doi: DOI, pageNumber: 1 };
+    await processDownloadChange({ id: 1, state: { current: "complete" } });
+    // recordFinishedDownload / finishJob
+    expect(self.reportStatus).toHaveBeenCalledWith("DOI finished: PDF saved");
+  });
+
+  test("an interrupted download", async () => {
+    global.browser.downloads = { search: jest.fn().mockResolvedValue([{ id: 1, mime: "application/pdf", filename: "/d/a.pdf", url: "" }]) };
+    global.captureSession = { doi: DOI, pageNumber: 1 };
+    await processDownloadChange({ id: 1, state: { current: "interrupted" } });
+    // recordFinishedDownload / readDownloadOutcome and recordFinishedDownload / finishJob
+    expect(self.reportStatus).toHaveBeenCalledWith("DOI finished: PDF download interrupted");
+  });
+
+  test("a PDF that could not be saved", async () => {
+    const fakeFilter = { disconnect: jest.fn(), write: jest.fn() };
+    global.browser.webRequest = { filterResponseData: jest.fn().mockReturnValue(fakeFilter) };
+    // savePdfChunks / downloadAsFile
+    global.browser.downloads = { download: jest.fn().mockRejectedValue(new Error("disk full")) };
+    Object.assign(URL, { createObjectURL: jest.fn().mockReturnValue("blob:fake"), revokeObjectURL: jest.fn() });
+    global.captureSession = { doi: DOI, pageNumber: 1 };
+    processIncomingPdfData(global.captureSession, { requestId: "req-1" });
+    await fakeFilter.onstop();
+    // savePdfChunks / failPdfDownload / finishJob
+    expect(self.reportStatus).toHaveBeenCalledWith("DOI finished: PDF download failed");
+  });
+
+  test("a block of the extension's own page request", async () => {
+    // checkJobPageRequest
+    self.checkRobotsAccess = jest.fn().mockResolvedValue({ accessAllowed: false, blockReason: ROBOTS_BLOCK_REASON });
+    await checkPageRequest(BLOCKED_REQUEST);
+    // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / recordPageBlock / finishJob
+    expect(self.reportStatus).toHaveBeenCalledWith(`DOI finished: ${ROBOTS_BLOCK_REASON}`);
+  });
+
+  test("a block of a capture's request", async () => {
+    // checkJobPageRequest
+    self.checkRobotsAccess = jest.fn().mockResolvedValue({ accessAllowed: false, blockReason: ROBOTS_BLOCK_REASON });
+    global.captureSession = { doi: DOI, pageNumber: 1, sawPdf: false, timeoutId: null };
+    await checkPageRequest(BLOCKED_REQUEST);
+    // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / recordCaptureBlock / finishJob
+    expect(self.reportStatus).toHaveBeenCalledWith(`DOI finished: ${ROBOTS_BLOCK_REASON}`);
+  });
+
+  test("but not a block of a request that a page started by itself", async () => {
+    // checkJobPageRequest
+    self.checkRobotsAccess = jest.fn().mockResolvedValue({ accessAllowed: false, blockReason: ROBOTS_BLOCK_REASON });
+    await checkPageRequest({ ...BLOCKED_REQUEST, originUrl: "https://linkinghub.example/retrieve/1" });
+    // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / finishJob
+    expect(global.runningJobDoi).toBe(DOI);
+  });
+});
+
+describe("a finished job's tab", () => {
+  test("is not checked against robots.txt anymore", async () => {
+    mockStorage({ job: { doi: DOI, tabId: TAB_ID }, finishedJobTabId: TAB_ID });
+    // checkJobPageRequest
+    self.checkRobotsAccess = jest.fn();
+    await expect(checkPageRequest({ tabId: TAB_ID, url: BLOCKED_URL })).resolves.toEqual({});
+    // readJobFromStorage / readUnfinishedJob
+    expect(self.checkRobotsAccess).not.toHaveBeenCalled();
   });
 });
 

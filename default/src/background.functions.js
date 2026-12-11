@@ -6,6 +6,9 @@ const SESSION_FOLDER_PREFIX = "tmsr-";
 const CSV_FILE_NAME_PREFIX = "doi-progress-";
 const CSV_FILE_TYPE = "text/csv";
 const ATTACHMENT_DISPOSITION_PATTERN = /^\s*attachment/i;
+const JOB_TIME_LIMIT_MS = 2 * 60 * 1000;
+const TIME_LIMIT_REASON = "time limit reached";
+const FINISHED_JOB_TAB_ID_KEY = "finishedJobTabId";
 const DOI_RESOLVER_URL = "https://doi.org/";
 const MAX_DOI_LENGTH = 100;
 const SEARCH_PHRASES = ["PDF", "download"];
@@ -31,7 +34,8 @@ const DUPLICATE_FILE_NAME_SUFFIX_PATTERN = / ?\(\d+\)(?=(\.[^.]*)?$)/;
 // the background script starts with the extension, so this is the folder of the session's downloads
 const SESSION_FOLDER_NAME = createSessionFolderName(new Date());
 
-// global variables captureSession, jobPageCounter and pageLoadTimeoutId are declared in background-listeners.js
+// global variables captureSession, jobPageCounter, pageLoadTimeoutId, runningJobDoi and jobTimeLimitId are declared
+// in background-listeners.js
 // EMPTY_TAB_URL is defined in src/status-view.js, loaded via manifest.json
 // browser, clearTimeout, setTimeout, Blob and URL are provided by the environment
 // calls to functions preceded by self involve functions defined in other files
@@ -60,9 +64,68 @@ function sanitizeDoi(doi) {
 function startJobForDoi(normalizedDoi) {
   const doiUrl = DOI_RESOLVER_URL + normalizedDoi;
   jobPageCounter = 0;
+  runningJobDoi = normalizedDoi;
+  startJobTimeLimit(normalizedDoi);
   startPageLoadWatch(normalizedDoi, doiUrl);
   showStatusTable();
   return openDoiPageInBackgroundTab(normalizedDoi, doiUrl);
+}
+
+// a list of DOIs can only go on when its current DOI has finished, which a stuck page would never do
+function startJobTimeLimit(doi) {
+  stopJobTimeLimit();
+  jobTimeLimitId = setTimeout(() => handleJobTimeLimit(doi), JOB_TIME_LIMIT_MS);
+}
+
+// stopJobTimeLimit is an entry point function
+// a detected PDF's download ends with signals of its own, so its time does not count
+function stopJobTimeLimit() {
+  clearTimeout(jobTimeLimitId);
+  jobTimeLimitId = null;
+}
+
+function handleJobTimeLimit(doi) {
+  jobTimeLimitId = null;
+  recordReachedTimeLimit(doi);
+  return finishJob(doi, TIME_LIMIT_REASON);
+}
+
+function recordReachedTimeLimit(doi) {
+  const currentRowNumber = captureSession?.pageNumber ?? jobPageCounter + 1;
+  const unfinishedStage = findUnfinishedStage(doi, currentRowNumber);
+  if (unfinishedStage !== undefined) {
+    const stageResult = self.readStageCells(doi, currentRowNumber, unfinishedStage)?.stageResult ?? null;
+    const timeLimitStatus = `${self.STATUS_ACCESS_ERROR}: ${TIME_LIMIT_REASON}`;
+    recordProgressStage(doi, currentRowNumber, unfinishedStage, timeLimitStatus, stageResult);
+  }
+}
+
+function findUnfinishedStage(doi, rowNumber) {
+  const stageNames = [self.STAGE_PUBLISHER_PAGE, self.STAGE_PDF_LINK, self.STAGE_PDF_CAPTURE, self.STAGE_PDF_DOWNLOAD];
+  return stageNames.find((stageName) => isUnfinishedStage(self.readStageCells(doi, rowNumber, stageName)));
+}
+
+function isUnfinishedStage(stageCells) {
+  return !stageCells?.stageStatus || stageCells.stageStatus.startsWith(self.STATUS_PENDING);
+}
+
+// finishJob is an entry point function
+// one DOI can send two end signals, such as "no link found" on a page reached by a link, and then the link's capture timeout
+function finishJob(doi, outcome) {
+  if (doi === runningJobDoi) {
+    runningJobDoi = null;
+    stopJobTimeLimit();
+    self.reportStatus(`DOI finished: ${outcome}`);
+    return markJobFinished();
+  } else {
+    return Promise.resolve();
+  }
+}
+
+// the robots.txt check and the content script leave the tab of a finished job alone
+async function markJobFinished() {
+  const storedValues = await browser.storage.local.get("job");
+  await browser.storage.local.set({ [FINISHED_JOB_TAB_ID_KEY]: storedValues.job?.tabId ?? null });
 }
 
 // a DOI page that fails to load runs no content script, so only this timeout can report it
@@ -91,6 +154,7 @@ function markPageLoadFailed(doi, doiUrl) {
   pageLoadTimeoutId = null;
   recordProgressStage(doi, FIRST_PAGE_NUMBER, self.STAGE_PUBLISHER_PAGE, `${self.STATUS_ACCESS_ERROR}: page did not load`, doiUrl);
   self.reportStatus(`❌ DOI page did not load: ${doiUrl}`, true);
+  finishJob(doi, "page did not load");
 }
 
 function showStatusTable() {
@@ -140,6 +204,13 @@ function recordContentProgress(progressMessage) {
     recordProgressStage(progressMessage.doi, contentPageNumber, self.STAGE_PUBLISHER_PAGE, self.STATUS_SUCCESS, progressMessage.url);
   } else if (progressMessage.stage === PROGRESS_STAGE_PDF_LINK) {
     recordProgressStage(progressMessage.doi, contentPageNumber, self.STAGE_PDF_LINK, readLinkStatus(progressMessage), progressMessage.url);
+    finishJobWithoutLink(progressMessage);
+  }
+}
+
+function finishJobWithoutLink(progressMessage) {
+  if (!progressMessage.found) {
+    finishJob(progressMessage.doi, "no link or button found");
   }
 }
 
@@ -214,6 +285,7 @@ function handleCaptureTimeout(runningSession) {
   const sessionUrl = readSessionUrl(runningSession) || "";
   const missingPdfFailure = explainMissingPdf(runningSession, sessionUrl);
   recordCaptureFailure(runningSession, missingPdfFailure.failureStatus, missingPdfFailure.failureReason, sessionUrl);
+  finishJob(runningSession.doi, "no PDF after the link or button");
   endCaptureSession();
 }
 
@@ -370,6 +442,7 @@ function failPdfDownload(pdfCaptureSession, failureReason, pdfFilename) {
   recordDownload(pdfCaptureSession, `${self.STATUS_ACCESS_ERROR}: ${failureReason}`, pdfFilename);
   reportPdfDownloadFailure(failureReason);
   if (isCurrentCaptureSession(pdfCaptureSession)) {
+    finishJob(pdfCaptureSession.doi, "PDF download failed");
     endCaptureSession();
   }
 }
@@ -409,7 +482,16 @@ async function recordFinishedDownload(downloadDelta, downloadItem) {
     recordManualDownloadOutcome(manualDownload, downloadDelta, downloadItem);
   } else if (downloadItem && captureSession !== null && isCaptureDownload(captureSession, downloadItem)) {
     recordDownloadOutcome(captureSession, downloadDelta, downloadItem);
+    finishJob(captureSession.doi, readDownloadOutcome(downloadDelta));
     endCaptureSession();
+  }
+}
+
+function readDownloadOutcome(downloadDelta) {
+  if (downloadDelta.state.current === COMPLETE_DOWNLOAD_STATE) {
+    return "PDF saved";
+  } else {
+    return "PDF download interrupted";
   }
 }
 
@@ -511,7 +593,15 @@ async function checkPageRequest(requestDetails) {
 }
 
 function readJobFromStorage() {
-  return browser.storage.local.get("job").then((storedValues) => storedValues.job);
+  return browser.storage.local.get(["job", FINISHED_JOB_TAB_ID_KEY]).then(readUnfinishedJob);
+}
+
+function readUnfinishedJob(storedValues) {
+  if (storedValues.job?.tabId !== storedValues[FINISHED_JOB_TAB_ID_KEY]) {
+    return storedValues.job;
+  } else {
+    return undefined;
+  }
 }
 
 function isRequestInJobTab(storedJob, requestDetails) {
@@ -550,6 +640,7 @@ function isWaitingCapture(currentSession) {
 function recordCaptureBlock(blockedUrl, blockReason) {
   clearTimeout(captureSession.timeoutId);
   recordCaptureFailure(captureSession, self.STATUS_ACCESS_ERROR, blockReason, blockedUrl);
+  finishJob(captureSession.doi, blockReason);
   endCaptureSession();
 }
 
@@ -570,6 +661,7 @@ function recordPageBlock(doi, blockedUrl, blockReason) {
     jobPageCounter++;
   }
   recordProgressStage(doi, jobPageCounter + 1, self.STAGE_PUBLISHER_PAGE, createBlockStatus(blockReason), blockedUrl);
+  finishJob(doi, blockReason);
 }
 
 // watchManualTab is an entry point function
@@ -773,13 +865,14 @@ const exportedBackgroundFunctions = {
   recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
   sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
   assignManualDownload, forgetManualTab, forgetManualTabsAndDownloads, noticeManualTabResponse, watchManualTab,
-  watchTabOpenedFromManualTab, saveProgressCsv, changeAttachmentToInline, isPageResponse,
+  watchTabOpenedFromManualTab, saveProgressCsv, changeAttachmentToInline, isPageResponse, finishJob, stopJobTimeLimit,
 };
 
 /* istanbul ignore next */
 if (typeof module !== "undefined") {
   module.exports = {
     CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON, OBJECT_URL_LIFETIME_MS, SESSION_FOLDER_NAME,
+    JOB_TIME_LIMIT_MS,
     createSessionFolderName, ...exportedBackgroundFunctions,
   };
 }

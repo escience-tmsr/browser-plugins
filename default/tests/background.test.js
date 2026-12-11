@@ -1,7 +1,8 @@
 const { EMPTY_TAB_URL } = require("../src/status-view");
 global.EMPTY_TAB_URL = EMPTY_TAB_URL;
 const {
-  CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON, OBJECT_URL_LIFETIME_MS,
+  CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON, OBJECT_URL_LIFETIME_MS, SESSION_FOLDER_NAME,
+  createSessionFolderName, saveProgressCsv, changeAttachmentToInline, isPageResponse,
   armCapture, armCaptureAndNavigate, armCaptureOnly, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
   recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
@@ -597,6 +598,34 @@ describe("isPdfResponse", () => {
   });
 });
 
+describe("isPageResponse", () => {
+  test("is a response to a page loaded in the tab", () => {
+    expect(isPageResponse({ type: "main_frame" })).toBe(true);
+  });
+
+  test("is not a response to a request that a page makes by itself", () => {
+    expect(isPageResponse({ type: "xmlhttprequest" })).toBe(false);
+  });
+});
+
+describe("changeAttachmentToInline", () => {
+  test("makes a forced download a response that Firefox shows, keeping its file name", () => {
+    const responseHeaders = [
+      { name: "content-type", value: "application/pdf" },
+      { name: "content-disposition", value: "attachment;filename=live-49-1387-jair.pdf" },
+    ];
+    expect(changeAttachmentToInline(responseHeaders)).toEqual([
+      { name: "content-type", value: "application/pdf" },
+      { name: "content-disposition", value: "inline;filename=live-49-1387-jair.pdf" },
+    ]);
+  });
+
+  test("reads the header name and its value in any case", () => {
+    expect(changeAttachmentToInline([{ name: "Content-Disposition", value: " Attachment; filename=a.pdf" }]))
+      .toEqual([{ name: "Content-Disposition", value: "inline; filename=a.pdf" }]);
+  });
+});
+
 describe("isAttachmentResponse", () => {
   test("is not an attachment response without headers", () => {
     expect(isAttachmentResponse({ responseHeaders: null }))
@@ -609,6 +638,46 @@ describe("isAttachmentResponse", () => {
                                 value: "attachment" } ]
            }))
       .toBe(true);
+  });
+});
+
+describe("the session folder", () => {
+  test("is named after the time the extension started", () => {
+    expect(SESSION_FOLDER_NAME).toMatch(/^tmsr-\d{8}-\d{6}$/);
+  });
+
+  test("has a name with two digits for each number but the year", () => {
+    expect(createSessionFolderName(new Date(2026, 11, 3, 4, 5, 6))).toBe("tmsr-20261203-040506");
+    expect(createSessionFolderName(new Date(2026, 9, 13, 14, 25, 36))).toBe("tmsr-20261013-142536");
+  });
+});
+
+describe("saveProgressCsv", () => {
+  const CSV_TEXT = `"doi","pdf path"\n"${DOI}",""\n`;
+
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate"] });
+    jest.setSystemTime(new Date(2026, 11, 3, 4, 5, 6));
+    self.renderProgressCsv = jest.fn().mockReturnValue(CSV_TEXT);
+    // downloadAsFile
+    global.browser.downloads = { download: jest.fn().mockResolvedValue(1) };
+    Object.assign(URL, { createObjectURL: jest.fn().mockReturnValue("blob:csv"), revokeObjectURL: jest.fn() });
+  });
+
+  test("saves the CSV with the date in its name in the session folder", async () => {
+    await saveProgressCsv();
+    // downloadAsFile
+    expect(browser.downloads.download).toHaveBeenCalledWith(
+      { url: "blob:csv", filename: `${SESSION_FOLDER_NAME}/doi-progress-2026-12-03.csv`, saveAs: false, conflictAction: "uniquify" });
+    const [csvBlob] = URL.createObjectURL.mock.calls[0];
+    expect(csvBlob.type).toBe("text/csv");
+    expect(self.reportStatus).toHaveBeenCalledWith(`Saved the progress table to ${SESSION_FOLDER_NAME}/doi-progress-2026-12-03.csv`);
+  });
+
+  test("passes on a failed download", async () => {
+    // downloadAsFile
+    browser.downloads.download.mockRejectedValue(new Error("disk full"));
+    await expect(saveProgressCsv()).rejects.toThrow("disk full");
   });
 });
 
@@ -646,7 +715,7 @@ describe("processIncomingPdfData", () => {
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
     expect(browser.downloads.download).toHaveBeenCalledWith({
       url: "blob:fake",
-      filename: "10.1234_foo.bar.pdf",
+      filename: `${SESSION_FOLDER_NAME}/10.1234_foo.bar.pdf`,
       saveAs: false,
     });
     // savePdfChunks / failPdfDownload / reportPdfDownloadFailure

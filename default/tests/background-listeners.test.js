@@ -1,8 +1,8 @@
 const { STATUS_MESSAGE_TYPE } = require("../src/status-report");
-const { WATCH_MANUAL_TAB_MESSAGE_TYPE, PROGRESS_CSV_REQUEST_MESSAGE_TYPE } = require("../src/status-view");
+const { WATCH_MANUAL_TAB_MESSAGE_TYPE, SAVE_PROGRESS_CSV_MESSAGE_TYPE } = require("../src/status-view");
 global.STATUS_MESSAGE_TYPE = STATUS_MESSAGE_TYPE;
 global.WATCH_MANUAL_TAB_MESSAGE_TYPE = WATCH_MANUAL_TAB_MESSAGE_TYPE;
-global.PROGRESS_CSV_REQUEST_MESSAGE_TYPE = PROGRESS_CSV_REQUEST_MESSAGE_TYPE;
+global.SAVE_PROGRESS_CSV_MESSAGE_TYPE = SAVE_PROGRESS_CSV_MESSAGE_TYPE;
 const backgroundListeners = require("../background-listeners");
 const {
   registerBackgroundListeners, handleResponseHeaders, handleMessage,
@@ -35,6 +35,8 @@ function mockBackgroundEnvironment() {
     armCaptureOnly: jest.fn().mockResolvedValue(true),
     checkPageRequest: jest.fn().mockResolvedValue({}),
     assignManualDownload: jest.fn().mockResolvedValue(undefined),
+    changeAttachmentToInline: jest.fn().mockReturnValue([{ name: "Content-Disposition", value: "inline" }]),
+    isPageResponse: jest.fn().mockReturnValue(true),
     forgetManualTabsAndDownloads: jest.fn().mockResolvedValue(undefined),
     noticeManualTabResponse: jest.fn().mockResolvedValue(undefined),
     forgetManualTab: jest.fn().mockResolvedValue(undefined),
@@ -45,9 +47,9 @@ function mockBackgroundEnvironment() {
     processIncomingPdfData: jest.fn(),
     recordCapture: jest.fn(),
     recordContentProgress: jest.fn(),
-    renderProgressCsv: jest.fn().mockReturnValue('"doi","pdf path"\n'),
     renderProgressTableHtml: jest.fn().mockReturnValue("<table></table>"),
     reportStatus: jest.fn(),
+    saveProgressCsv: jest.fn().mockResolvedValue(undefined),
     startJob: jest.fn().mockResolvedValue(undefined),
     storeDetailsInSessionData: jest.fn(),
     watchManualTab: jest.fn().mockResolvedValue(undefined),
@@ -110,7 +112,7 @@ describe("handleResponseHeaders", () => {
   });
 
   test("captures a pdf response", () => {
-    handleResponseHeaders(RESPONSE_DETAILS);
+    expect(handleResponseHeaders(RESPONSE_DETAILS)).toBeUndefined();
     // captureIfPdfResponse / captureIncomingPdf / markPdfDetected
     expect(backgroundListeners.captureSession.sawPdf).toBe(true);
     expect(clearTimeout).toHaveBeenCalledWith(TIMEOUT_ID);
@@ -120,16 +122,29 @@ describe("handleResponseHeaders", () => {
     expect(self.processIncomingPdfData).toHaveBeenCalledWith(backgroundListeners.captureSession, RESPONSE_DETAILS);
   });
 
-  test("leaves a pdf attachment to the browser download", () => {
+  test("captures a pdf attachment itself and has Firefox show it instead of downloading it", () => {
+    const attachmentHeaders = [{ name: "Content-Disposition", value: "attachment;filename=article.pdf" }];
     // captureIfPdfResponse / captureIncomingPdf
     self.isAttachmentResponse.mockReturnValue(true);
-    handleResponseHeaders(RESPONSE_DETAILS);
+    const changedResponse = handleResponseHeaders({ ...RESPONSE_DETAILS, responseHeaders: attachmentHeaders });
+    expect(changedResponse).toEqual({ responseHeaders: [{ name: "Content-Disposition", value: "inline" }] });
+    // captureIfPdfResponse / captureIncomingPdf
+    expect(self.changeAttachmentToInline).toHaveBeenCalledWith(attachmentHeaders);
+    expect(self.processIncomingPdfData).toHaveBeenCalledWith(
+      backgroundListeners.captureSession, { ...RESPONSE_DETAILS, responseHeaders: attachmentHeaders });
     // captureIfPdfResponse / captureIncomingPdf / markPdfDetected
     expect(self.recordCapture).toHaveBeenCalledWith(backgroundListeners.captureSession, self.STATUS_SUCCESS, PDF_URL);
-    // captureIfPdfResponse / captureIncomingPdf / reportBrowserDownload
-    expect(self.reportStatus).toHaveBeenCalledWith(expect.stringContaining(`(${PAGE_NUMBER})`));
+  });
+
+  test("leaves a pdf attachment that a page loads by itself alone, as Firefox does not save it", () => {
+    // captureIfPdfResponse / captureIncomingPdf
+    self.isAttachmentResponse.mockReturnValue(true);
+    self.isPageResponse.mockReturnValue(false);
+    expect(handleResponseHeaders(RESPONSE_DETAILS)).toBeUndefined();
     // captureIfPdfResponse / captureIncomingPdf
     expect(self.processIncomingPdfData).not.toHaveBeenCalled();
+    // captureIfPdfResponse / captureIncomingPdf / markPdfDetected
+    expect(self.recordCapture).toHaveBeenCalledWith(backgroundListeners.captureSession, self.STATUS_SUCCESS, PDF_URL);
   });
 });
 
@@ -180,8 +195,10 @@ describe("handleMessage", () => {
     expect(self.armCaptureOnly).toHaveBeenCalledWith(JOB_DOI, MESSAGE_TAB_ID);
   });
 
-  test("answers a CSV request with the progress table as CSV", async () => {
-    await expect(handleMessageFromTab({ type: "get-progress-csv" })).resolves.toEqual({ csv: '"doi","pdf path"\n' });
+  test("saves the progress table as CSV", () => {
+    handleMessageFromTab({ type: "save-progress-csv" });
+    // handleSaveProgressCsvMessage
+    expect(self.saveProgressCsv).toHaveBeenCalledTimes(1);
   });
 
   test("watches the tab in the message for a PDF found by hand", () => {

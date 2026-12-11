@@ -13,7 +13,7 @@ const MESSAGE_TAB_ID = 8;
 const PDF_URL = "https://publisher.example/article.pdf";
 const RESPONSE_DETAILS = { tabId: SENDER_TAB_ID, url: PDF_URL };
 const TIMEOUT_ID = 42;
-const PAGE_COUNTER = 2;
+const PAGE_NUMBER = 2;
 const ALL_RESPONSES_FILTER = { urls: ["<all_urls>"] };
 const RESPONSE_LISTENER_OPTIONS = ["blocking", "responseHeaders"];
 
@@ -27,6 +27,7 @@ function mockBackgroundEnvironment() {
     STATUS_SUCCESS: "success",
     armCaptureAndNavigate: jest.fn().mockResolvedValue(undefined),
     armCaptureOnly: jest.fn().mockResolvedValue(true),
+    isAttachmentResponse: jest.fn().mockReturnValue(false),
     isCapturingPdfInTab: jest.fn().mockReturnValue(true),
     isPdfResponse: jest.fn().mockReturnValue(true),
     processDownloadChange: jest.fn().mockResolvedValue(undefined),
@@ -35,13 +36,12 @@ function mockBackgroundEnvironment() {
     recordContentProgress: jest.fn(),
     renderProgressTableHtml: jest.fn().mockReturnValue("<table></table>"),
     reportStatus: jest.fn(),
-    retrievingAttachment: jest.fn().mockReturnValue(false),
     saveLog: jest.fn(),
     startJob: jest.fn().mockResolvedValue(undefined),
     storeDetailsInSessionData: jest.fn(),
   });
   jest.spyOn(global, "clearTimeout");
-  background.captureSession = { sawPdf: false, timeoutId: TIMEOUT_ID, pageCounter: PAGE_COUNTER, lastMainUrl: null };
+  background.captureSession = { sawPdf: false, timeoutId: TIMEOUT_ID, pageNumber: PAGE_NUMBER, lastMainUrl: null };
 }
 
 function handleMessageFromTab(message) {
@@ -78,7 +78,7 @@ describe("handleResponseHeaders", () => {
   test("stores the details of a response that is not a pdf", () => {
     self.isPdfResponse.mockReturnValue(false);
     handleResponseHeaders(RESPONSE_DETAILS);
-    expect(self.storeDetailsInSessionData).toHaveBeenCalledWith(RESPONSE_DETAILS);
+    expect(self.storeDetailsInSessionData).toHaveBeenCalledWith(background.captureSession, RESPONSE_DETAILS);
     expect(background.captureSession.sawPdf).toBe(false);
     expect(self.processIncomingPdfData).not.toHaveBeenCalled();
   });
@@ -88,15 +88,15 @@ describe("handleResponseHeaders", () => {
     expect(background.captureSession.sawPdf).toBe(true);
     expect(clearTimeout).toHaveBeenCalledWith(TIMEOUT_ID);
     expect(self.reportStatus).toHaveBeenCalledWith("PDF response detected; capturing…");
-    expect(self.recordCapture).toHaveBeenCalledWith(self.STATUS_SUCCESS, PDF_URL);
-    expect(self.processIncomingPdfData).toHaveBeenCalledWith(RESPONSE_DETAILS);
+    expect(self.recordCapture).toHaveBeenCalledWith(background.captureSession, self.STATUS_SUCCESS, PDF_URL);
+    expect(self.processIncomingPdfData).toHaveBeenCalledWith(background.captureSession, RESPONSE_DETAILS);
   });
 
   test("leaves a pdf attachment to the browser download", () => {
-    self.retrievingAttachment.mockReturnValue(true);
+    self.isAttachmentResponse.mockReturnValue(true);
     handleResponseHeaders(RESPONSE_DETAILS);
-    expect(self.recordCapture).toHaveBeenCalledWith(self.STATUS_SUCCESS, PDF_URL);
-    expect(self.reportStatus).toHaveBeenCalledWith(expect.stringContaining(`(${PAGE_COUNTER})`));
+    expect(self.recordCapture).toHaveBeenCalledWith(background.captureSession, self.STATUS_SUCCESS, PDF_URL);
+    expect(self.reportStatus).toHaveBeenCalledWith(expect.stringContaining(`(${PAGE_NUMBER})`));
     expect(self.processIncomingPdfData).not.toHaveBeenCalled();
   });
 });

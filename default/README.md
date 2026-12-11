@@ -48,6 +48,16 @@ The table and the log each take up half of the status tab and scroll separately.
 
 The table is kept by the extension's background script, so closing and reopening the status tab shows the table again. It is emptied when the extension is reloaded, or when Firefox unloads the idle background script.
 
+### Downloading by hand
+
+When the extension cannot get a PDF by itself, for example because robots.txt disallows a page, the PDF can often be found by hand from the address in the table. A link clicked in the progress table opens in a tab that the extension watches, together with the tabs opened from it. When a PDF shows up there, the table gets a new row for it, numbered after the row of the clicked link, such as `1 (by hand)`:
+
+* *publisher page*: a copy of the clicked row's publisher page when that page was reached, and otherwise `SUCCESS (opened by hand)` with the clicked URL;
+* *pdf capture*: `SUCCESS (viewed by hand)` with the PDF's URL, when the PDF is shown in the tab;
+* *pdf download*: `PENDING (viewed, not downloaded yet)` until the PDF is saved, then `SUCCESS (downloaded by hand)` with the file name, or `ACCESS_ERROR` with the reason when the download is cancelled.
+
+The extension only watches: it does not search, click or load anything in these tabs, and robots.txt does not apply to the user's own requests. It only looks at the PDFs and downloads of the watched tabs, not at the contents of their pages, and forgets a tab when it is closed. A saved PDF keeps the file name the website gives it.
+
 ### Known limitations
 
 * This browser extension only works with the Firefox web browser
@@ -56,6 +66,7 @@ The table is kept by the extension's background script, so closing and reopening
 * When the same DOI is processed twice, the second run overwrites the first run's table cells only where it records something new.
 * robots.txt files are kept for 24 hours (10 minutes when they could not be read), so changes to a website's robots.txt may take a day to have effect.
 * When a page moves on by itself (with a script or a meta refresh) to a page that robots.txt disallows, Firefox stays on the first page.
+* Downloading by hand was tested with ScienceDirect only. Websites that send the PDF in another way, for example inside their own page or with their own PDF viewer, may not be recorded.
 * Firefox may open a saved PDF in a new tab (setting: Settings, Applications, Portable Document Format), which moves the status tab out of view.
 
 ## Evaluation

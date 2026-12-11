@@ -7,7 +7,7 @@ const backgroundListeners = require("../background-listeners");
 const {
   registerBackgroundListeners, handleResponseHeaders, handleMessage,
   GET_PROGRESS_MESSAGE_TYPE, RECORD_PROGRESS_MESSAGE_TYPE, TAB_ID_REQUEST_MESSAGE_TYPE, START_JOB_MESSAGE_TYPE,
-  SAVE_LOG_MESSAGE_TYPE, ARM_CAPTURE_MESSAGE_TYPE, CAPTURE_LINK_MESSAGE_TYPE,
+  ARM_CAPTURE_MESSAGE_TYPE, CAPTURE_LINK_MESSAGE_TYPE,
 } = backgroundListeners;
 
 const JOB_DOI = "10.1234/doi";
@@ -48,7 +48,6 @@ function mockBackgroundEnvironment() {
     renderProgressCsv: jest.fn().mockReturnValue('"doi","pdf path"\n'),
     renderProgressTableHtml: jest.fn().mockReturnValue("<table></table>"),
     reportStatus: jest.fn(),
-    saveLog: jest.fn(),
     startJob: jest.fn().mockResolvedValue(undefined),
     storeDetailsInSessionData: jest.fn(),
     watchManualTab: jest.fn().mockResolvedValue(undefined),
@@ -173,12 +172,6 @@ describe("handleMessage", () => {
     expect(self.reportStatus).toHaveBeenCalledWith(`received message: ${START_JOB_MESSAGE_TYPE}`);
     // handleStartJobMessage
     expect(self.startJob).toHaveBeenCalledWith(JOB_DOI);
-  });
-
-  test("saves the download log", () => {
-    handleMessageFromTab({ type: SAVE_LOG_MESSAGE_TYPE });
-    // handleSaveLogMessage
-    expect(self.saveLog).toHaveBeenCalledWith("");
   });
 
   test("arms a capture for the tab in the message", () => {

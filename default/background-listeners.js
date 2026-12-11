@@ -7,7 +7,6 @@ const UNREPORTED_MESSAGE_TYPES = new Set([
   STATUS_MESSAGE_TYPE, GET_PROGRESS_MESSAGE_TYPE, RECORD_PROGRESS_MESSAGE_TYPE, TAB_ID_REQUEST_MESSAGE_TYPE,
 ]);
 const START_JOB_MESSAGE_TYPE = "start-job";
-const SAVE_LOG_MESSAGE_TYPE = "save-log";
 const ARM_CAPTURE_MESSAGE_TYPE = "arm_capture_for_tab";
 const CAPTURE_LINK_MESSAGE_TYPE = "download_pdf_via_tab_capture";
 const MESSAGE_HANDLERS = new Map([
@@ -16,7 +15,6 @@ const MESSAGE_HANDLERS = new Map([
   [RECORD_PROGRESS_MESSAGE_TYPE, handleRecordProgressMessage],
   [TAB_ID_REQUEST_MESSAGE_TYPE, handleTabIdRequestMessage],
   [START_JOB_MESSAGE_TYPE, handleStartJobMessage],
-  [SAVE_LOG_MESSAGE_TYPE, handleSaveLogMessage],
   [ARM_CAPTURE_MESSAGE_TYPE, handleArmCaptureMessage],
   [CAPTURE_LINK_MESSAGE_TYPE, handleCaptureLinkMessage],
   [WATCH_MANUAL_TAB_MESSAGE_TYPE, handleWatchManualTabMessage],
@@ -31,7 +29,6 @@ const PAGE_RESPONSES_FILTER = { urls: ["<all_urls>"], types: ["main_frame", "sub
 const PAGE_RESPONSE_LISTENER_OPTIONS = ["responseHeaders"];
 
 let captureSession = null;
-let downloadLog = "";
 let jobPageCounter = 0;
 let pageLoadTimeoutId = null;
 
@@ -120,10 +117,6 @@ function handleStartJobMessage(message) {
   return self.startJob(message.doi);
 }
 
-function handleSaveLogMessage() {
-  return self.saveLog(downloadLog);
-}
-
 function handleArmCaptureMessage(message) {
   return self.armCaptureOnly(message.doi, message.tabId);
 }
@@ -166,7 +159,7 @@ if (typeof module !== "undefined") {
   module.exports = {
     registerBackgroundListeners, handleResponseHeaders, handleMessage,
     GET_PROGRESS_MESSAGE_TYPE, RECORD_PROGRESS_MESSAGE_TYPE, TAB_ID_REQUEST_MESSAGE_TYPE,
-    START_JOB_MESSAGE_TYPE, SAVE_LOG_MESSAGE_TYPE, ARM_CAPTURE_MESSAGE_TYPE, CAPTURE_LINK_MESSAGE_TYPE,
+    START_JOB_MESSAGE_TYPE, ARM_CAPTURE_MESSAGE_TYPE, CAPTURE_LINK_MESSAGE_TYPE,
     get captureSession() { return captureSession; },
     set captureSession(session) { captureSession = session; },
   };

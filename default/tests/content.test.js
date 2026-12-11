@@ -47,6 +47,15 @@ describe("runStoredJob", () => {
     expect(self.recordProgress).toHaveBeenCalledWith(PROGRESS_STAGE_PAGE, JOB_DOI, { url: location.href });
   });
 
+  test("leaves the tab of a finished job alone", async () => {
+    // readStoredJob
+    browser.storage.local.get.mockResolvedValue({ job, finishedJobTabId: myTabId });
+    const jobResult = await runStoredJob(myTabId);
+    expect(jobResult).toBe(NO_JOB_FOR_THIS_TAB);
+    // runJob
+    expect(self.reportStatus).not.toHaveBeenCalledWith(expect.stringMatching("^Entered runJob"));
+  });
+
   test("skips page if it is already processed", async () => {
     job.usedUrls.push(location.href);
     const jobResult = await runStoredJob(myTabId);

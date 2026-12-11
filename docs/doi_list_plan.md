@@ -85,7 +85,10 @@ As a safety net, a DOI that has not finished within 2 minutes is finished with t
 outcome `time limit reached`, so a list can never get stuck (decision 5). The timer is
 paused when a PDF is detected (`markPdfDetected`) and is not restarted for that PDF: its
 transfer and save end with signals of their own (saved, interrupted, failed or broken
-off), each of which finishes the DOI.
+off), each of which finishes the DOI. When the time limit is reached, the DOI's current
+row gets `ACCESS_ERROR: time limit reached` in its first stage that has not finished
+(empty, or still `PENDING`), so the table shows that the extension gave up; the other
+ways a DOI ends record their result in the table already.
 
 Marking the job as finished also answers the open question of the robots.txt plan: the
 robots.txt guard and the content script ignore a finished job's tab, so a tab left open
@@ -126,8 +129,8 @@ into the code PRs, as separate commits.
 
 1. **This plan.**
 2. **The end of a DOI:** `finishJob` with its calls and the time limit (paused during the
-   download), the finished mark, and the guard and content script ignoring a finished
-   job. For a single DOI the only visible change is the log line `DOI finished: <outcome>`.
+   download, and recorded in the table when it is reached), the finished mark, and the
+   guard and content script ignoring a finished job. For a single DOI the only visible change is the log line `DOI finished: <outcome>`.
 3. **The list in the background:** the `start-doi-list` and `stop-doi-list` messages,
    `startDoiList` and `stopDoiList`, starting the next DOI from `finishJob` after the
    pause, closing the finished DOI's tab, the log lines, and the status tab's focus.

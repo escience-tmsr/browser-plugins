@@ -47,7 +47,11 @@ function mockOtherBackgroundScripts() {
     renderProgressTableHtml: jest.fn().mockReturnValue(PROGRESS_TABLE_HTML),
     reportStatus: jest.fn(),
   };
-  global.browser = { runtime: { sendMessage: jest.fn().mockResolvedValue(undefined) } };
+  global.browser = {
+    runtime: { sendMessage: jest.fn().mockResolvedValue(undefined) },
+    // startUnsavedDoi / findSavedPdf: no PDF of the DOI was saved before
+    downloads: { search: jest.fn().mockResolvedValue([]) },
+  };
 }
 
 function resetBackgroundState() {
@@ -926,9 +930,10 @@ describe("a list of DOIs", () => {
     // continueDoiList / closeTab
     expect(browser.tabs.remove).toHaveBeenCalledWith(1);
     jest.advanceTimersByTime(LIST_PAUSE_MS - 1);
-    // continueDoiList / startNextListDoiAfterPause / startCurrentListDoi
+    // continueDoiList / startNextListDoi / startCurrentListDoi
     expect(global.runningJobDoi).toBeNull();
     jest.advanceTimersByTime(1);
+    await waitForPromises();
     expect(self.reportStatus).toHaveBeenCalledWith(`DOI 2 of 2: ${SECOND_DOI}`);
     expect(global.runningJobDoi).toBe(SECOND_DOI);
   });
@@ -939,14 +944,15 @@ describe("a list of DOIs", () => {
     await waitForPromises();
     await finishJob(FIRST_DOI, "PDF saved");
     jest.advanceTimersByTime(LIST_PAUSE_MS);
-    // continueDoiList / startNextListDoiAfterPause / startCurrentListDoi
+    await waitForPromises();
+    // continueDoiList / startNextListDoi / startCurrentListDoi
     expect(global.runningJobDoi).toBe(SECOND_DOI);
   });
 
   test("reports the end of the list after its last DOI", async () => {
     await startDoiList([FIRST_DOI]);
     await finishJob(FIRST_DOI, "PDF saved");
-    // continueDoiList / startNextListDoiAfterPause
+    // continueDoiList / startNextListDoi
     expect(self.reportStatus).toHaveBeenCalledWith("Finished processing 1 DOI");
     expect(global.runningDoiList).toBeNull();
   });
@@ -975,8 +981,10 @@ describe("a list of DOIs", () => {
     await stopDoiList();
     // stopRunningDoiList
     expect(self.reportStatus).toHaveBeenCalledWith("Stopped after 1 of 2 DOIs");
+    // stopRunningDoiList / finishJob: no DOI is running during the pause
+    expect(self.reportStatus).not.toHaveBeenCalledWith("DOI finished: stopped");
     jest.advanceTimersByTime(LIST_PAUSE_MS);
-    // continueDoiList / startNextListDoiAfterPause / startCurrentListDoi, prevented by stopRunningDoiList
+    // continueDoiList / startNextListDoi / startCurrentListDoi, prevented by stopRunningDoiList
     expect(global.runningJobDoi).toBeNull();
   });
 
@@ -1004,7 +1012,7 @@ describe("a list of DOIs", () => {
     await finishJob(FIRST_DOI, "PDF saved");
     // continueDoiList / closeTab
     expect(browser.tabs.remove).toHaveBeenCalledWith(1);
-    // continueDoiList / startNextListDoiAfterPause
+    // continueDoiList / startNextListDoi
     expect(self.reportStatus).toHaveBeenCalledWith("Finished processing 1 DOI");
   });
 
@@ -1020,6 +1028,119 @@ describe("a list of DOIs", () => {
   test("does nothing when stopped while no list is running", async () => {
     await stopDoiList();
     expect(self.reportStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe("skipping a DOI whose PDF is saved already", () => {
+  const DOWNLOADS_PATH = "/home/user/Downloads";
+  const SKIPPED_STATUS = `${STATUS_SKIPPED}: already saved`;
+
+  function mockSavedFile(savedFilePath) {
+    // startUnsavedDoi / findSavedPdf
+    browser.downloads.search.mockResolvedValue([{ filename: savedFilePath }]);
+  }
+
+  async function waitForPromises() {
+    for (let promiseRound = 0; promiseRound < 10; promiseRound++) {
+      await Promise.resolve();
+    }
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    // startJobForDoi / openDoiPageInBackgroundTab
+    global.browser.tabs = {
+      create: jest.fn().mockResolvedValue({ id: TAB_ID }),
+      update: jest.fn().mockResolvedValue({}),
+      remove: jest.fn().mockResolvedValue(undefined),
+    };
+    // startJobForDoi / openDoiPageInBackgroundTab / startJobInTab / storeJobForTab
+    mockStorage({});
+    // skipSavedDoi: the DOI has no rows yet
+    self.findLastPageNumber.mockReturnValue(0);
+  });
+
+  test("skips a DOI whose PDF is in the download folder, without opening its page", async () => {
+    const savedFilePath = `${DOWNLOADS_PATH}/${SESSION_FOLDER_NAME}/${PDF_FILENAME}`;
+    mockSavedFile(savedFilePath);
+    await startJob(DOI);
+    // startUnsavedDoi / findSavedPdf
+    expect(browser.downloads.search).toHaveBeenCalledWith({ query: ["10.1234_doi"], state: "complete", exists: true });
+    // startUnsavedDoi / startOrSkipDoi / skipSavedDoi
+    expect(self.reportStatus).toHaveBeenCalledWith(`Skipped ${DOI}: already saved as ${SESSION_FOLDER_NAME}/${PDF_FILENAME}`);
+    // startUnsavedDoi / startOrSkipDoi / skipSavedDoi / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PDF_DOWNLOAD, SKIPPED_STATUS, PDF_FILENAME);
+    expect(self.recordSavedPdfPath).toHaveBeenCalledWith(DOI, 1, savedFilePath);
+    // startUnsavedDoi / startOrSkipDoi / startJobForDoi / openDoiPageInBackgroundTab
+    expect(browser.tabs.create).not.toHaveBeenCalled();
+    // startUnsavedDoi / startOrSkipDoi / skipSavedDoi / startNextListDoi
+    expect(self.reportStatus).toHaveBeenCalledWith("Finished processing 1 DOI");
+  });
+
+  test("skips a DOI whose PDF found by hand is in the download folder", async () => {
+    mockSavedFile(`${DOWNLOADS_PATH}/${SESSION_FOLDER_NAME}/${MANUAL_PDF_FILE_NAME}`);
+    await startJob(DOI);
+    // startUnsavedDoi / startOrSkipDoi / skipSavedDoi / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PDF_DOWNLOAD, SKIPPED_STATUS, MANUAL_PDF_FILE_NAME);
+  });
+
+  test("recognises a file path with Windows backslashes", async () => {
+    mockSavedFile(`C:\\Users\\user\\Downloads\\${SESSION_FOLDER_NAME}\\${PDF_FILENAME}`);
+    await startJob(DOI);
+    // startUnsavedDoi / startOrSkipDoi / startJobForDoi / openDoiPageInBackgroundTab
+    expect(browser.tabs.create).not.toHaveBeenCalled();
+  });
+
+  test("puts the skipped DOI in a row after its earlier rows", async () => {
+    mockSavedFile(`${DOWNLOADS_PATH}/${SESSION_FOLDER_NAME}/${PDF_FILENAME}`);
+    // skipSavedDoi
+    self.findLastPageNumber.mockReturnValue(2);
+    await startJob(DOI);
+    // startUnsavedDoi / startOrSkipDoi / skipSavedDoi / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, 3, STAGE_PDF_DOWNLOAD, SKIPPED_STATUS, PDF_FILENAME);
+  });
+
+  test.each([
+    ["in another folder", `${DOWNLOADS_PATH}/other/${PDF_FILENAME}`],
+    ["with a longer name", `${DOWNLOADS_PATH}/${SESSION_FOLDER_NAME}/a${PDF_FILENAME}`],
+  ])("processes a DOI whose PDF is only %s", async (description, savedFilePath) => {
+    mockSavedFile(savedFilePath);
+    await startJob(DOI);
+    // startUnsavedDoi / startOrSkipDoi / startJobForDoi / openDoiPageInBackgroundTab
+    expect(browser.tabs.create).toHaveBeenCalledTimes(1);
+  });
+
+  test("processes a DOI when the download history cannot be searched", async () => {
+    // startUnsavedDoi / findSavedPdf
+    browser.downloads.search.mockRejectedValue(new Error("no downloads"));
+    await startJob(DOI);
+    // startUnsavedDoi / startOrSkipDoi / startJobForDoi / openDoiPageInBackgroundTab
+    expect(browser.tabs.create).toHaveBeenCalledTimes(1);
+  });
+
+  test("starts the next DOI of a list right after a skipped DOI", async () => {
+    // startUnsavedDoi / findSavedPdf
+    browser.downloads.search.mockImplementation((downloadQuery) => Promise.resolve(
+      downloadQuery.query[0] === "10.1234_doi" ? [{ filename: `${DOWNLOADS_PATH}/${SESSION_FOLDER_NAME}/${PDF_FILENAME}` }] : []));
+    await startDoiList([DOI, "10.1234/other"]);
+    jest.advanceTimersByTime(0);
+    await waitForPromises();
+    // startUnsavedDoi / startOrSkipDoi / skipSavedDoi / startNextListDoi / startCurrentListDoi
+    expect(global.runningJobDoi).toBe("10.1234/other");
+  });
+
+  test("starts nothing when the list was stopped while the download history was searched", async () => {
+    let finishSearch;
+    // startUnsavedDoi / findSavedPdf
+    browser.downloads.search.mockReturnValue(new Promise((resolve) => { finishSearch = resolve; }));
+    const listStart = startDoiList([DOI]);
+    await waitForPromises();
+    await stopDoiList();
+    finishSearch([]);
+    await listStart;
+    // startUnsavedDoi / startOrSkipDoi / startJobForDoi
+    expect(global.runningJobDoi).toBeNull();
+    expect(browser.tabs.create).not.toHaveBeenCalled();
   });
 });
 

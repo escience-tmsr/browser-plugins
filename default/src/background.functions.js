@@ -4,7 +4,6 @@ const PAGE_LOAD_PENDING_REASON = "waiting for the page to load";
 const OBJECT_URL_LIFETIME_MS = 30000;
 const SESSION_FOLDER_PREFIX = "tmsr-";
 const CSV_FILE_NAME_PREFIX = "doi-progress-";
-const DOWNLOAD_FOLDER_STORAGE_KEY = "downloadFolder";
 // characters that Firefox does not allow in file and folder names, besides the / between folders
 const REFUSED_FOLDER_NAME_CHARACTERS = /[<>:"\\|?*\u0000-\u001f]/;
 const CSV_FILE_TYPE = "text/csv";
@@ -885,11 +884,11 @@ function formatTwoDigits(dateNumber) {
 }
 
 // chooseDownloadFolder is an entry point function
-// an empty name brings back the session's own folder
-async function chooseDownloadFolder(requestedFolderName) {
+// an empty name brings back the session's own folder; a new session starts with its own folder again
+function chooseDownloadFolder(requestedFolderName) {
   const folderName = requestedFolderName.trim();
   if (isValidFolderName(folderName)) {
-    await storeChosenDownloadFolder(folderName);
+    chosenDownloadFolder = folderName || null;
     self.reportStatus(`Saving files in Downloads/${readDownloadFolder()}`);
   } else {
     self.reportStatus(`Cannot save files in Downloads/${folderName}: use folder names separated by /, without . or .. ` +
@@ -907,17 +906,6 @@ function isValidFolderNamePart(folderNamePart) {
     && !REFUSED_FOLDER_NAME_CHARACTERS.test(folderNamePart);
 }
 
-function storeChosenDownloadFolder(folderName) {
-  chosenDownloadFolder = folderName || null;
-  return browser.storage.local.set({ [DOWNLOAD_FOLDER_STORAGE_KEY]: chosenDownloadFolder });
-}
-
-// restoreChosenDownloadFolder is an entry point function
-async function restoreChosenDownloadFolder() {
-  const storedValues = await browser.storage.local.get(DOWNLOAD_FOLDER_STORAGE_KEY);
-  chosenDownloadFolder = storedValues[DOWNLOAD_FOLDER_STORAGE_KEY] ?? null;
-}
-
 const exportedBackgroundFunctions = {
   armCapture, armCaptureAndNavigate, armCaptureOnly, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
@@ -925,7 +913,7 @@ const exportedBackgroundFunctions = {
   sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
   forgetAllManualTabs, forgetManualTab, noticeManualTabResponse, watchManualTab,
   watchTabOpenedFromManualTab, saveProgressCsv, changeAttachmentToInline, isPageResponse, finishJob, stopJobTimeLimit,
-  startDoiList, stopDoiList, readDownloadFolder, chooseDownloadFolder, restoreChosenDownloadFolder,
+  startDoiList, stopDoiList, readDownloadFolder, chooseDownloadFolder,
 };
 
 /* istanbul ignore next */

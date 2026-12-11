@@ -2,13 +2,12 @@ const GET_PROGRESS_MESSAGE_TYPE = "get-progress";
 const RECORD_PROGRESS_MESSAGE_TYPE = "record-progress";
 const TAB_ID_REQUEST_MESSAGE_TYPE = "what-is-my-tabid";
 // STATUS_MESSAGE_TYPE defined in src/status-report.js, and WATCH_MANUAL_TAB_MESSAGE_TYPE,
-// SAVE_PROGRESS_CSV_MESSAGE_TYPE, START_DOI_LIST_MESSAGE_TYPE, STOP_DOI_LIST_MESSAGE_TYPE,
+// SAVE_PROGRESS_CSV_MESSAGE_TYPE, START_JOB_MESSAGE_TYPE, START_DOI_LIST_MESSAGE_TYPE, STOP_DOI_LIST_MESSAGE_TYPE,
 // GET_DOWNLOAD_FOLDER_MESSAGE_TYPE and SET_DOWNLOAD_FOLDER_MESSAGE_TYPE in src/status-view.js, all loaded via manifest.json
 const UNREPORTED_MESSAGE_TYPES = new Set([
   STATUS_MESSAGE_TYPE, GET_PROGRESS_MESSAGE_TYPE, RECORD_PROGRESS_MESSAGE_TYPE, TAB_ID_REQUEST_MESSAGE_TYPE,
   GET_DOWNLOAD_FOLDER_MESSAGE_TYPE,
 ]);
-const START_JOB_MESSAGE_TYPE = "start-job";
 const ARM_CAPTURE_MESSAGE_TYPE = "arm_capture_for_tab";
 const CAPTURE_LINK_MESSAGE_TYPE = "download_pdf_via_tab_capture";
 const MESSAGE_HANDLERS = new Map([
@@ -45,8 +44,6 @@ let chosenDownloadFolder = null;
 
 // main entry point, called from penultimate line
 function registerBackgroundListeners() {
-  // the folder chosen in an earlier session is kept in the extension's storage
-  self.restoreChosenDownloadFolder();
   browser.webRequest.onHeadersReceived.addListener(handleResponseHeaders, ALL_RESPONSES_FILTER, RESPONSE_LISTENER_OPTIONS);
   // function calls preceded by self involve functions defined elsewhere
   browser.webRequest.onBeforeRequest.addListener(self.checkPageRequest, PAGE_REQUESTS_FILTER, REQUEST_LISTENER_OPTIONS);
@@ -57,6 +54,7 @@ function registerBackgroundListeners() {
   browser.tabs.onRemoved.addListener(self.forgetManualTab);
   browser.runtime.onStartup.addListener(self.forgetAllManualTabs);
   browser.runtime.onMessage.addListener(handleMessage);
+  browser.browserAction.onClicked.addListener(self.openOrFocusStatusTab);
 }
 
 function handleResponseHeaders(responseDetails) {
@@ -148,7 +146,7 @@ function handleGetDownloadFolderMessage() {
 }
 
 function handleSetDownloadFolderMessage(message) {
-  return self.chooseDownloadFolder(message.folderName);
+  return Promise.resolve(self.chooseDownloadFolder(message.folderName));
 }
 
 function handleStartDoiListMessage(message) {
@@ -188,7 +186,7 @@ if (typeof module !== "undefined") {
   module.exports = {
     registerBackgroundListeners, handleResponseHeaders, handleMessage,
     GET_PROGRESS_MESSAGE_TYPE, RECORD_PROGRESS_MESSAGE_TYPE, TAB_ID_REQUEST_MESSAGE_TYPE,
-    START_JOB_MESSAGE_TYPE, ARM_CAPTURE_MESSAGE_TYPE, CAPTURE_LINK_MESSAGE_TYPE,
+    ARM_CAPTURE_MESSAGE_TYPE, CAPTURE_LINK_MESSAGE_TYPE,
     get captureSession() { return captureSession; },
     get runningJobDoi() { return runningJobDoi; },
     set runningJobDoi(doi) { runningJobDoi = doi; },

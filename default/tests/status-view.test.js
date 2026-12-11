@@ -2,7 +2,7 @@ const { STATUS_SUCCESS, STATUS_NOT_FOUND } = require("../src/progress-table");
 const {
   STATUS_VIEW_PAGE, PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID, COUNT_ID_SUFFIX, NEW_ENTRIES_ID_SUFFIX, SCROLLED_CLASS,
   SCROLL_BOTTOM_TOLERANCE_PX, CSV_BUTTON_ID, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID, STOP_DOI_LIST_BUTTON_ID,
-  DOWNLOAD_FOLDER_INPUT_ID,
+  DOWNLOAD_FOLDER_INPUT_ID, DOI_INPUT_ID, PROCESS_DOI_BUTTON_ID, MISSING_DOI_TEXT,
 } = require("../src/status-view");
 
 const DOI = "10.1000/example";
@@ -38,6 +38,7 @@ function setUpStatusPage() {
   document.body.innerHTML = `<button id="${CSV_BUTTON_ID}"></button><button id="${DOI_LIST_BUTTON_ID}"></button>` +
     `<button id="${STOP_DOI_LIST_BUTTON_ID}"></button><input type="file" id="${DOI_LIST_FILE_INPUT_ID}" hidden>` +
     `<input type="text" id="${DOWNLOAD_FOLDER_INPUT_ID}">` +
+    `<input type="text" id="${DOI_INPUT_ID}"><button id="${PROCESS_DOI_BUTTON_ID}"></button>` +
     createPaneHtml(PROGRESS_ELEMENT_ID) + createPaneHtml(LOG_ELEMENT_ID);
 }
 
@@ -502,6 +503,64 @@ describe("processing a DOI list", () => {
     await waitForListRequest();
     // watchDoiListButtons / requestDoiListStop / appendLogLine
     expect(findLogArea().textContent).toBe("Could not stop the DOI list.");
+  });
+});
+
+describe("processing a single DOI", () => {
+  const ENTERED_DOI = "10.1613/jair.49";
+
+  function findDoiInput() {
+    return document.getElementById(DOI_INPUT_ID);
+  }
+
+  function waitForDoiRequest() {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  beforeEach(async () => {
+    setUpStatusPage();
+    await statusView.initStatusView();
+    browser.runtime.sendMessage.mockClear();
+  });
+
+  test("asks the background to process the entered DOI, and empties the field", async () => {
+    findDoiInput().value = `  ${ENTERED_DOI} `;
+    document.getElementById(PROCESS_DOI_BUTTON_ID).click();
+    await waitForDoiRequest();
+    // watchDoiField / startEnteredDoi / requestDoiStart
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "start-job", doi: ENTERED_DOI });
+    expect(findDoiInput().value).toBe("");
+  });
+
+  test("processes the entered DOI when Enter is pressed, but not while an input method is composing text", async () => {
+    findDoiInput().value = ENTERED_DOI;
+    findDoiInput().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true }));
+    findDoiInput().dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+    await waitForDoiRequest();
+    // watchDoiField / startDoiOnEnter / startEnteredDoi / requestDoiStart
+    expect(browser.runtime.sendMessage).not.toHaveBeenCalled();
+    findDoiInput().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await waitForDoiRequest();
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "start-job", doi: ENTERED_DOI });
+  });
+
+  test("asks for a DOI in the log when the field is empty", async () => {
+    findDoiInput().value = "   ";
+    document.getElementById(PROCESS_DOI_BUTTON_ID).click();
+    await waitForDoiRequest();
+    // watchDoiField / startEnteredDoi / appendLogLine
+    expect(findLogArea().textContent).toBe(MISSING_DOI_TEXT);
+    // watchDoiField / startEnteredDoi / requestDoiStart
+    expect(browser.runtime.sendMessage).not.toHaveBeenCalled();
+  });
+
+  test("keeps the entered DOI when the background does not accept it", async () => {
+    // watchDoiField / startEnteredDoi / requestDoiStart
+    browser.runtime.sendMessage.mockRejectedValue(new Error('Invalid DOI: "???"'));
+    findDoiInput().value = "???";
+    document.getElementById(PROCESS_DOI_BUTTON_ID).click();
+    await waitForDoiRequest();
+    expect(findDoiInput().value).toBe("???");
   });
 });
 

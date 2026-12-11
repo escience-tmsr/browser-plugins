@@ -1,7 +1,7 @@
 const { STATUS_MESSAGE_TYPE } = require("../src/status-report");
 const {
   WATCH_MANUAL_TAB_MESSAGE_TYPE, SAVE_PROGRESS_CSV_MESSAGE_TYPE, START_DOI_LIST_MESSAGE_TYPE, STOP_DOI_LIST_MESSAGE_TYPE,
-  GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, SET_DOWNLOAD_FOLDER_MESSAGE_TYPE,
+  GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, SET_DOWNLOAD_FOLDER_MESSAGE_TYPE, START_JOB_MESSAGE_TYPE,
 } = require("../src/status-view");
 global.STATUS_MESSAGE_TYPE = STATUS_MESSAGE_TYPE;
 global.WATCH_MANUAL_TAB_MESSAGE_TYPE = WATCH_MANUAL_TAB_MESSAGE_TYPE;
@@ -10,10 +10,11 @@ global.START_DOI_LIST_MESSAGE_TYPE = START_DOI_LIST_MESSAGE_TYPE;
 global.STOP_DOI_LIST_MESSAGE_TYPE = STOP_DOI_LIST_MESSAGE_TYPE;
 global.GET_DOWNLOAD_FOLDER_MESSAGE_TYPE = GET_DOWNLOAD_FOLDER_MESSAGE_TYPE;
 global.SET_DOWNLOAD_FOLDER_MESSAGE_TYPE = SET_DOWNLOAD_FOLDER_MESSAGE_TYPE;
+global.START_JOB_MESSAGE_TYPE = START_JOB_MESSAGE_TYPE;
 const backgroundListeners = require("../background-listeners");
 const {
   registerBackgroundListeners, handleResponseHeaders, handleMessage,
-  GET_PROGRESS_MESSAGE_TYPE, RECORD_PROGRESS_MESSAGE_TYPE, TAB_ID_REQUEST_MESSAGE_TYPE, START_JOB_MESSAGE_TYPE,
+  GET_PROGRESS_MESSAGE_TYPE, RECORD_PROGRESS_MESSAGE_TYPE, TAB_ID_REQUEST_MESSAGE_TYPE,
   ARM_CAPTURE_MESSAGE_TYPE, CAPTURE_LINK_MESSAGE_TYPE,
 } = backgroundListeners;
 
@@ -33,6 +34,7 @@ function mockBackgroundEnvironment() {
   global.browser = {
     downloads: { onChanged: { addListener: jest.fn() } },
     runtime: { onMessage: { addListener: jest.fn() }, onStartup: { addListener: jest.fn() } },
+    browserAction: { onClicked: { addListener: jest.fn() } },
     tabs: { onCreated: { addListener: jest.fn() }, onRemoved: { addListener: jest.fn() } },
     webRequest: { onBeforeRequest: { addListener: jest.fn() }, onHeadersReceived: { addListener: jest.fn() } },
   };
@@ -58,9 +60,9 @@ function mockBackgroundEnvironment() {
     renderProgressTableHtml: jest.fn().mockReturnValue("<table></table>"),
     reportStatus: jest.fn(),
     saveProgressCsv: jest.fn().mockResolvedValue(undefined),
+    openOrFocusStatusTab: jest.fn().mockResolvedValue(undefined),
     readDownloadFolder: jest.fn().mockReturnValue("tmsr-20261211-143005"),
-    chooseDownloadFolder: jest.fn().mockResolvedValue({ downloadFolder: "papers" }),
-    restoreChosenDownloadFolder: jest.fn().mockResolvedValue(undefined),
+    chooseDownloadFolder: jest.fn().mockReturnValue({ downloadFolder: "papers" }),
     startDoiList: jest.fn().mockResolvedValue(undefined),
     stopDoiList: jest.fn().mockResolvedValue(undefined),
     startJob: jest.fn().mockResolvedValue(undefined),
@@ -99,7 +101,7 @@ describe("registerBackgroundListeners", () => {
       .toHaveBeenCalledWith(self.noticeManualTabResponse, { urls: ["<all_urls>"], types: ["main_frame", "sub_frame"] }, RESPONSE_LISTENER_OPTIONS);
     expect(browser.runtime.onStartup.addListener).toHaveBeenCalledWith(self.forgetAllManualTabs);
     expect(browser.runtime.onMessage.addListener).toHaveBeenCalledWith(handleMessage);
-    expect(self.restoreChosenDownloadFolder).toHaveBeenCalledTimes(1);
+    expect(browser.browserAction.onClicked.addListener).toHaveBeenCalledWith(self.openOrFocusStatusTab);
   });
 });
 

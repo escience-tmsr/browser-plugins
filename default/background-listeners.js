@@ -40,6 +40,7 @@ let jobTimeLimitId = null;
 let runningDoiList = null;
 let listPauseTimeoutId = null;
 const manualPdfCopies = new Map();
+const manualPageLabels = new Map();
 let chosenDownloadFolder = null;
 
 // main entry point, called from penultimate line

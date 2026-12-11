@@ -51,6 +51,14 @@ function recordSavedPdfPath(doi, pageNumber, savedPdfPath) {
   findOrCreateRow(doi, pageNumber).savedPdfPath = savedPdfPath;
 }
 
+// a row of PDFs found by hand, such as "2 (by hand)", counts with the number its label starts with
+function findLastPageNumber(doi) {
+  const doiPageNumbers = [...progressTableRows.values()]
+    .filter((row) => row.doi === doi)
+    .map((row) => parseInt(String(row.pageNumber), 10));
+  return Math.max(0, ...doiPageNumbers);
+}
+
 // returns null for a row that does not exist, without creating it
 function readStageCells(doi, pageNumber, stageName) {
   const tableRow = progressTableRows.get(createRowKey(doi, pageNumber));
@@ -201,6 +209,7 @@ const exported = {
   STAGE_PDF_LINK,
   STAGE_PDF_CAPTURE,
   STAGE_PDF_DOWNLOAD,
+  findLastPageNumber,
   readStageCells,
   recordSavedPdfPath,
   recordStage,

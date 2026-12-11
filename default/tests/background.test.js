@@ -29,7 +29,7 @@ const ROBOTS_BLOCK_REASON = "blocked by robots.txt";
 const BLOCK_STATUS = `${STATUS_ACCESS_ERROR}: ${ROBOTS_BLOCK_REASON}`;
 const CAPTURE_PAGE_NUMBER = 2;
 const CLICKED_URL = "https://publisher.example/article/1";
-const MANUAL_PAGE_LABEL = "1 (by hand)";
+const MANUAL_PAGE_LABEL = "2 (by hand)";
 const VIEWER_PDF_URL = "https://pdf.publisher.example/1-S0004-main.pdf?token=abc";
 const MANUAL_PDF_FILE_NAME = "10.1234_doi-by-hand.pdf";
 const OTHER_SESSION = { doi: "10.1234/other", pageNumber: 3 };
@@ -40,6 +40,8 @@ function mockOtherBackgroundScripts() {
     ...STATUS_CONSTANTS,
     ...STAGE_CONSTANTS,
     openOrFocusStatusTab: jest.fn().mockResolvedValue({}),
+    // the DOI's last row in the progress table is its first page
+    findLastPageNumber: jest.fn().mockReturnValue(1),
     recordSavedPdfPath: jest.fn(),
     recordStage: jest.fn(),
     renderProgressTableHtml: jest.fn().mockReturnValue(PROGRESS_TABLE_HTML),
@@ -57,6 +59,7 @@ function resetBackgroundState() {
   global.runningDoiList = null;
   global.listPauseTimeoutId = null;
   global.manualPdfCopies = new Map();
+  global.manualPageLabels = new Map();
   global.chosenDownloadFolder = null;
 }
 
@@ -1516,6 +1519,35 @@ describe("watching tabs opened from the table", () => {
       // storeManualTabs
       expect(readStoredManualTabs()).toEqual({ [TAB_ID]: createManualTab() });
       expect(self.reportStatus).toHaveBeenCalledWith(`Watching tab ${TAB_ID} for a PDF found by hand for ${DOI}`);
+    });
+
+    test("numbers the row of PDFs found by hand after the DOI's last row", async () => {
+      mockStoredManualTabs(undefined);
+      // chooseManualPageLabel / findOrCreateManualPageLabel / createNextManualPageLabel
+      self.findLastPageNumber.mockReturnValue(3);
+      await watchManualTab(TAB_ID, DOI, "1", CLICKED_URL);
+      // storeManualTabs
+      expect(readStoredManualTabs()[TAB_ID].manualPageLabel).toBe("4 (by hand)");
+    });
+
+    test("uses the same row of PDFs found by hand for each link of a row", async () => {
+      mockStoredManualTabs(undefined);
+      await watchManualTab(TAB_ID, DOI, "1", CLICKED_URL);
+      // chooseManualPageLabel / findOrCreateManualPageLabel / createNextManualPageLabel
+      self.findLastPageNumber.mockReturnValue(2);
+      await watchManualTab(OTHER_TAB_ID, DOI, "1", CLICKED_URL);
+      // storeManualTabs
+      expect(browser.storage.local.set.mock.calls[1][0].manualTabs[OTHER_TAB_ID].manualPageLabel).toBe(MANUAL_PAGE_LABEL);
+    });
+
+    test("gives the links of another row a row of their own", async () => {
+      mockStoredManualTabs(undefined);
+      await watchManualTab(TAB_ID, DOI, "1", CLICKED_URL);
+      // chooseManualPageLabel / findOrCreateManualPageLabel / createNextManualPageLabel
+      self.findLastPageNumber.mockReturnValue(2);
+      await watchManualTab(OTHER_TAB_ID, DOI, "2", CLICKED_URL);
+      // storeManualTabs
+      expect(browser.storage.local.set.mock.calls[1][0].manualTabs[OTHER_TAB_ID].manualPageLabel).toBe("3 (by hand)");
     });
 
     test("continues in the row of PDFs found by hand when a link in that row is clicked", async () => {

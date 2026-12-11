@@ -47,17 +47,10 @@ function startJob(doi) {
   self.reportStatus("Entering startJob");
   const normalizedDoi = sanitizeDoi(doi);
   if (normalizedDoi) {
-    return startSingleJob(normalizedDoi);
+    return startDoiList([normalizedDoi]);
   } else {
     return rejectInvalidDoi(doi);
   }
-}
-
-// a single DOI stops a running list, as it stops a running DOI
-async function startSingleJob(normalizedDoi) {
-  await stopDoiList();
-  showStatusTable();
-  return startJobForDoi(normalizedDoi);
 }
 
 function sanitizeDoi(doi) {
@@ -156,7 +149,7 @@ function startNextListDoiAfterPause() {
   if (runningDoiList.currentIndex < runningDoiList.dois.length) {
     listPauseTimeoutId = setTimeout(startCurrentListDoi, LIST_PAUSE_MS);
   } else {
-    self.reportStatus(`Finished the list of ${runningDoiList.dois.length} DOIs`);
+    self.reportStatus(`Finished processing ${countDois(runningDoiList.dois.length)}`);
     runningDoiList = null;
   }
 }
@@ -167,7 +160,16 @@ function startCurrentListDoi() {
   return startJobForDoi(currentDoi);
 }
 
+function countDois(doiCount) {
+  if (doiCount === 1) {
+    return "1 DOI";
+  } else {
+    return `${doiCount} DOIs`;
+  }
+}
+
 // startDoiList is an entry point function
+// a single DOI from the popup is processed as a list of one, and starting it stops a running list
 async function startDoiList(listedDois) {
   await stopDoiList();
   const validDois = listedDois.map(sanitizeDoi).filter((normalizedDoi) => normalizedDoi !== "");
@@ -181,11 +183,18 @@ async function startDoiList(listedDois) {
 
 // the status tab comes to the front for the list, not for each of its DOIs
 function startUniqueDois(uniqueDois, invalidDoiCount, duplicateCount) {
-  const skippedText = `skipped: ${invalidDoiCount} invalid, ${duplicateCount} duplicates`;
-  self.reportStatus(`Processing a list of ${uniqueDois.length} DOIs (${skippedText})`);
+  self.reportStatus(describeDoiList(uniqueDois.length, invalidDoiCount, duplicateCount));
   runningDoiList = { dois: uniqueDois, currentIndex: 0 };
   showStatusTable();
   return startCurrentListDoi();
+}
+
+function describeDoiList(doiCount, invalidDoiCount, duplicateCount) {
+  if (invalidDoiCount + duplicateCount > 0) {
+    return `Processing ${countDois(doiCount)} (skipped: ${invalidDoiCount} invalid, ${duplicateCount} duplicates)`;
+  } else {
+    return `Processing ${countDois(doiCount)}`;
+  }
 }
 
 // stopDoiList is an entry point function
@@ -199,9 +208,9 @@ function stopDoiList() {
 
 function stopRunningDoiList() {
   clearTimeout(listPauseTimeoutId);
-  self.reportStatus(`Stopped the list after ${runningDoiList.currentIndex} of ${runningDoiList.dois.length} DOIs`);
+  self.reportStatus(`Stopped after ${runningDoiList.currentIndex} of ${countDois(runningDoiList.dois.length)}`);
   runningDoiList = null;
-  return finishJob(runningJobDoi, "list stopped");
+  return finishJob(runningJobDoi, "stopped");
 }
 
 // a DOI page that fails to load runs no content script, so only this timeout can report it

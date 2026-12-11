@@ -13,6 +13,8 @@ const LOG_LINE_MESSAGE_TYPE = "status";
 const PROGRESS_REQUEST_MESSAGE_TYPE = "get-progress";
 const WATCH_MANUAL_TAB_MESSAGE_TYPE = "watch-manual-tab";
 const SAVE_PROGRESS_CSV_MESSAGE_TYPE = "save-progress-csv";
+const START_DOI_LIST_MESSAGE_TYPE = "start-doi-list";
+const STOP_DOI_LIST_MESSAGE_TYPE = "stop-doi-list";
 const CSV_BUTTON_ID = "progress-csv";
 const PRIMARY_MOUSE_BUTTON = 0;
 const MIDDLE_MOUSE_BUTTON = 1;
@@ -263,7 +265,7 @@ if (typeof module !== "undefined") {
   module.exports = {
     STATUS_VIEW_PAGE, PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID, COUNT_ID_SUFFIX, NEW_ENTRIES_ID_SUFFIX, SCROLLED_CLASS,
     SCROLL_BOTTOM_TOLERANCE_PX, WATCH_MANUAL_TAB_MESSAGE_TYPE, EMPTY_TAB_URL, SAVE_PROGRESS_CSV_MESSAGE_TYPE,
-    CSV_BUTTON_ID,
+    CSV_BUTTON_ID, START_DOI_LIST_MESSAGE_TYPE, STOP_DOI_LIST_MESSAGE_TYPE,
     openOrFocusStatusTab, handleStatusViewMessage, initStatusView,
   };
 }

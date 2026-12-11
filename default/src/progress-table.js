@@ -75,7 +75,12 @@ function createEmptyStageValues() {
 function renderRowHtml(row) {
   const stageCells = STAGE_NAMES.map((stageName) => renderStageCell(row.stageStatuses[stageName], row.stageResults[stageName]));
   const rowCells = [renderCell(row.doi), renderCell(String(row.pageNumber)), ...stageCells].join("");
-  return `<tr>${rowCells}</tr>`;
+  return `<tr ${renderRowAttributes(row)}>${rowCells}</tr>`;
+}
+
+// the status tab reads the row of a clicked link from these attributes
+function renderRowAttributes(row) {
+  return `data-doi="${escapeHtml(row.doi)}" data-page-number="${escapeHtml(String(row.pageNumber))}"`;
 }
 
 function renderCell(cellText) {

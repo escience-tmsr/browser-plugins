@@ -1,7 +1,8 @@
 const GET_PROGRESS_MESSAGE_TYPE = "get-progress";
 const RECORD_PROGRESS_MESSAGE_TYPE = "record-progress";
 const TAB_ID_REQUEST_MESSAGE_TYPE = "what-is-my-tabid";
-// STATUS_MESSAGE_TYPE defined in src/status-report.js, loaded via manifest.json
+// STATUS_MESSAGE_TYPE defined in src/status-report.js, and WATCH_MANUAL_TAB_MESSAGE_TYPE in src/status-view.js,
+// both loaded via manifest.json
 const UNREPORTED_MESSAGE_TYPES = new Set([
   STATUS_MESSAGE_TYPE, GET_PROGRESS_MESSAGE_TYPE, RECORD_PROGRESS_MESSAGE_TYPE, TAB_ID_REQUEST_MESSAGE_TYPE,
 ]);
@@ -18,6 +19,7 @@ const MESSAGE_HANDLERS = new Map([
   [SAVE_LOG_MESSAGE_TYPE, handleSaveLogMessage],
   [ARM_CAPTURE_MESSAGE_TYPE, handleArmCaptureMessage],
   [CAPTURE_LINK_MESSAGE_TYPE, handleCaptureLinkMessage],
+  [WATCH_MANUAL_TAB_MESSAGE_TYPE, handleWatchManualTabMessage],
 ]);
 
 const PAGE_REQUESTS_FILTER = { urls: ["<all_urls>"], types: ["main_frame"] };
@@ -36,6 +38,9 @@ function registerBackgroundListeners() {
   // function calls preceded by self involve functions defined elsewhere
   browser.webRequest.onBeforeRequest.addListener(self.checkPageRequest, PAGE_REQUESTS_FILTER, REQUEST_LISTENER_OPTIONS);
   browser.downloads.onChanged.addListener(self.processDownloadChange);
+  browser.tabs.onCreated.addListener(self.watchTabOpenedFromManualTab);
+  browser.tabs.onRemoved.addListener(self.forgetManualTab);
+  browser.runtime.onStartup.addListener(self.forgetAllManualTabs);
   browser.runtime.onMessage.addListener(handleMessage);
 }
 
@@ -125,6 +130,10 @@ function handleCaptureLinkMessage(message, sender) {
   } else {
     reportRejectedCaptureLink(tabId, message.pdfUrl);
   }
+}
+
+function handleWatchManualTabMessage(message) {
+  return self.watchManualTab(message.tabId, message.doi, message.pageNumber, message.clickedUrl);
 }
 
 function reportRejectedCaptureLink(tabId, pdfUrl) {

@@ -108,6 +108,45 @@ describe("readStageCells", () => {
   });
 });
 
+describe("renderProgressCsv", () => {
+  const CSV_HEADER = '"doi","pdf path"\n';
+  const SAVED_PATH = `/home/user/Downloads/${PDF_FILENAME}`;
+  const OTHER_SAVED_PATH = "/home/user/Downloads/other.pdf";
+
+  test("renders only the header for an empty table", () => {
+    expect(progressTable.renderProgressCsv()).toBe(CSV_HEADER);
+  });
+
+  test("renders a doi without a saved PDF with an empty path", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    expect(progressTable.renderProgressCsv()).toBe(`${CSV_HEADER}"${DOI}",""\n`);
+  });
+
+  test("renders a doi once with the path of its saved PDF, whichever row saved it", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    progressTable.recordSavedPdfPath(DOI, SECOND_PAGE_NUMBER, SAVED_PATH);
+    expect(progressTable.renderProgressCsv()).toBe(`${CSV_HEADER}"${DOI}","${SAVED_PATH}"\n`);
+  });
+
+  test("renders a line for each different PDF saved for a doi", () => {
+    progressTable.recordSavedPdfPath(DOI, FIRST_PAGE_NUMBER, SAVED_PATH);
+    progressTable.recordSavedPdfPath(DOI, SECOND_PAGE_NUMBER, OTHER_SAVED_PATH);
+    progressTable.recordSavedPdfPath(DOI, "1 (by hand)", SAVED_PATH);
+    expect(progressTable.renderProgressCsv()).toBe(`${CSV_HEADER}"${DOI}","${SAVED_PATH}"\n"${DOI}","${OTHER_SAVED_PATH}"\n`);
+  });
+
+  test("renders the dois in the order of the table", () => {
+    progressTable.recordStage("10.1/b", FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    progressTable.recordStage("10.1/a", FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    expect(progressTable.renderProgressCsv()).toBe(`${CSV_HEADER}"10.1/b",""\n"10.1/a",""\n`);
+  });
+
+  test("doubles the quotes inside a field", () => {
+    progressTable.recordSavedPdfPath(DOI, FIRST_PAGE_NUMBER, '/home/user/Downloads/a "quoted", name.pdf');
+    expect(progressTable.renderProgressCsv()).toBe(`${CSV_HEADER}"${DOI}","/home/user/Downloads/a ""quoted"", name.pdf"\n`);
+  });
+});
+
 describe("renderProgressTableHtml", () => {
   test("renders a table with a header row and no data rows when empty", () => {
     const tableHtml = progressTable.renderProgressTableHtml();

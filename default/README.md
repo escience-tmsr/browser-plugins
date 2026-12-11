@@ -23,7 +23,7 @@ After these steps, the extension can be used for accessing paper PDFs via their 
 1. Access the extension by clicking on the jigsaw puzzle piece logo in the top right of the browser window: ![](../images/puzzle_piece.png "")
 2. A popup window appears, open the extension by clicking on its name: `Default extension`
 3. Fill in a DOI under `DOI` and click the `Process DOI` button. Here is an example DOI from the open access journal [JAIR](https://jair.org): 10.1613/jair.49
-4. There is an option to save a list of successful downloads of a session by clicking the `Save Log` button in the extension, left of the `Process DOI` button. The list will be saved in the file `downloaded_pdfs.csv` in the user's Downloads directory.
+4. The status tab (see below) has a `Download CSV` button, which saves the DOIs and the full paths of their saved PDFs in the file `doi-progress-<date>.csv` in the user's Downloads directory.
 
 The extension will open the main web page associated with DOI, look for a button labeled PDF or Download on the page and try to download the PDF linked from the page. If successful, the PDF will be stored in the `Downloads` directory of the browser user with the DOI as name (slashes replaced by underscores). When downloading fails, an error message will be displayed. 
 
@@ -45,6 +45,8 @@ The status tab contains:
 * **A log** with the status messages the popup shows, one per line, for as long as the status tab is open.
 
 The table and the log each take up half of the status tab and scroll separately. Each keeps its newest entries at the bottom in view; after scrolling up to read older entries, the view stays put until it is scrolled back to the bottom. The headings show the number of table rows and log lines, a shadow under a heading shows that there are entries above the visible part, and a button such as "▼ 3 new lines" shows that entries arrived below it while scrolled up; clicking it jumps back to the bottom.
+
+The `Download CSV` button next to the Progress heading saves the table's DOIs as a CSV file, with one line per DOI and the full path of its saved PDF, also when the PDF was downloaded by hand. A DOI without a saved PDF gets an empty path, and a DOI with more than one saved PDF gets a line for each.
 
 The table is kept by the extension's background script, so closing and reopening the status tab shows the table again. It is emptied when the extension is reloaded, or when Firefox unloads the idle background script.
 

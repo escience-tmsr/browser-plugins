@@ -1,11 +1,11 @@
 const { EMPTY_TAB_URL } = require("../src/status-view");
 global.EMPTY_TAB_URL = EMPTY_TAB_URL;
 const {
-  CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON,
+  CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON, OBJECT_URL_LIFETIME_MS,
   armCapture, armCaptureAndNavigate, armCaptureOnly, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
   recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
-  saveLog, sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
+  sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
   assignManualDownload, forgetManualTab, forgetManualTabsAndDownloads, noticeManualTabResponse, watchManualTab,
   watchTabOpenedFromManualTab,
 } = require("../src/background.functions");
@@ -38,6 +38,7 @@ function mockOtherBackgroundScripts() {
     ...STATUS_CONSTANTS,
     ...STAGE_CONSTANTS,
     openOrFocusStatusTab: jest.fn().mockResolvedValue({}),
+    recordSavedPdfPath: jest.fn(),
     recordStage: jest.fn(),
     renderProgressTableHtml: jest.fn().mockReturnValue(PROGRESS_TABLE_HTML),
     reportStatus: jest.fn(),
@@ -47,7 +48,6 @@ function mockOtherBackgroundScripts() {
 
 function resetBackgroundState() {
   global.captureSession = null;
-  global.downloadLog = "";
   global.jobPageCounter = 0;
   global.pageLoadTimeoutId = null;
 }
@@ -653,6 +653,18 @@ describe("processIncomingPdfData", () => {
     expect(self.reportStatus).not.toHaveBeenCalled();
   });
 
+  test("frees the PDF's temporary address once Firefox has had time to save it", async () => {
+    jest.useFakeTimers();
+    global.captureSession = { doi: DOI, pageNumber: 1 };
+    processIncomingPdfData(global.captureSession, { requestId: "req-1" });
+    await fakeFilter.onstop();
+    jest.advanceTimersByTime(OBJECT_URL_LIFETIME_MS - 1);
+    // savePdfChunks / downloadAsFile
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:fake");
+  });
+
   test("a download that throws is reported as a failed capture", async () => {
     global.captureSession = { doi: DOI, pageNumber: 1 };
     // savePdfChunks / downloadAsFile
@@ -786,6 +798,7 @@ describe("processDownloadChange", () => {
     expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_DOWNLOAD, `${STATUS_SUCCESS}: downloaded by hand`, PDF_FILENAME);
     // recordFinishedDownload / recordManualDownloadOutcome / recordCompletedManualDownload
     expect(self.reportStatus).toHaveBeenCalledWith(`📥 PDF downloaded by hand for ${DOI}: ${PDF_FILENAME}`);
+    expect(self.recordSavedPdfPath).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, SAVED_PATH);
     // recordFinishedDownload / recordManualDownloadOutcome / startManualRow / recordManualPublisherPage / recordProgressStage
     expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PUBLISHER_PAGE, `${STATUS_SUCCESS}: opened by hand`, CLICKED_URL);
     // recordFinishedDownload / takeManualDownload
@@ -818,7 +831,7 @@ describe("processDownloadChange", () => {
     expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PDF_DOWNLOAD, STATUS_SUCCESS, PDF_FILENAME);
     // recordFinishedDownload / recordDownloadOutcome / recordCompletedDownload
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching(SAVED_PATH));
-    expect(global.downloadLog).toBe(`${DOI},${SAVED_PATH}\n`);
+    expect(self.recordSavedPdfPath).toHaveBeenCalledWith(DOI, 1, SAVED_PATH);
     // recordFinishedDownload / endCaptureSession
     expect(global.captureSession).toBe(null);
   });
@@ -833,7 +846,7 @@ describe("processDownloadChange", () => {
     // recordFinishedDownload / recordDownloadOutcome / recordInterruptedDownload / reportPdfDownloadFailure
     expectPdfDownloadFailureReported(`Download interrupted \\(${CANCELLED}\\)`);
     // recordFinishedDownload / recordDownloadOutcome / recordCompletedDownload
-    expect(global.downloadLog).toBe("");
+    expect(self.recordSavedPdfPath).not.toHaveBeenCalled();
     // recordFinishedDownload / endCaptureSession
     expect(global.captureSession).toBe(null);
   });
@@ -871,7 +884,7 @@ describe("processDownloadChange", () => {
     // recordFinishedDownload / recordDownloadOutcome / recordCompletedDownload / recordDownload / recordProgressStage
     expect(self.recordStage).not.toHaveBeenCalled();
     // recordFinishedDownload / recordDownloadOutcome / recordCompletedDownload
-    expect(global.downloadLog).toBe("");
+    expect(self.recordSavedPdfPath).not.toHaveBeenCalled();
   });
 
   test("a download that is not the captured PDF is ignored", async () => {
@@ -1212,37 +1225,3 @@ describe("assignManualDownload", () => {
   });
 });
 
-describe("saveLog", () => {
-  const LOG_OBJECT_URL = "blob:log";
-
-  beforeEach(() => {
-    // downloadAsFile
-    global.browser.downloads = { download: jest.fn().mockResolvedValue(1) };
-    Object.assign(URL, { createObjectURL: jest.fn().mockReturnValue(LOG_OBJECT_URL), revokeObjectURL: jest.fn() });
-  });
-
-  test("saves the log as a csv file and reports it once the download has started", async () => {
-    await saveLog("col1,col2\n1,2");
-    expect(self.reportStatus).toHaveBeenCalledWith("Saved logfile to Downloads directory");
-    // downloadAsFile
-    expect(browser.downloads.download).toHaveBeenCalledWith(
-      { url: LOG_OBJECT_URL, filename: "downloaded_pdfs.csv", conflictAction: "uniquify" });
-  });
-
-  test("releases the log's object url some time after the download has started", async () => {
-    jest.useFakeTimers();
-    await saveLog("col1,col2\n1,2");
-    // downloadAsFile
-    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
-    jest.runAllTimers();
-    // downloadAsFile
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith(LOG_OBJECT_URL);
-  });
-
-  test("passes a failed download on to the sender instead of reporting success", async () => {
-    // downloadAsFile
-    browser.downloads.download.mockRejectedValue(new Error("disk full"));
-    await expect(saveLog("col1,col2\n1,2")).rejects.toThrow("disk full");
-    expect(self.reportStatus).not.toHaveBeenCalled();
-  });
-});

@@ -12,6 +12,12 @@ const PROGRESS_TABLE_MESSAGE_TYPE = "progress-update";
 const LOG_LINE_MESSAGE_TYPE = "status";
 const PROGRESS_REQUEST_MESSAGE_TYPE = "get-progress";
 const WATCH_MANUAL_TAB_MESSAGE_TYPE = "watch-manual-tab";
+const PROGRESS_CSV_REQUEST_MESSAGE_TYPE = "get-progress-csv";
+const CSV_BUTTON_ID = "progress-csv";
+const CSV_FILE_NAME_PREFIX = "doi-progress-";
+const CSV_FILE_TYPE = "text/csv";
+// Firefox reads the file from its temporary address after the click
+const CSV_URL_LIFETIME_MS = 30000;
 const PRIMARY_MOUSE_BUTTON = 0;
 const MIDDLE_MOUSE_BUTTON = 1;
 const EMPTY_TAB_URL = "about:blank";
@@ -178,6 +184,7 @@ function initStatusView() {
     watchScrolling(findScrollArea(scrollAreaId));
   }
   watchLinkClicks(findScrollArea(PROGRESS_ELEMENT_ID));
+  document.getElementById(CSV_BUTTON_ID).addEventListener("click", downloadProgressCsv);
   browser.runtime.onMessage.addListener(handleStatusViewMessage);
   return requestCurrentProgress();
 }
@@ -235,6 +242,30 @@ function createWatchMessage(tabId, clickedLink) {
   };
 }
 
+async function downloadProgressCsv() {
+  const csvResponse = await browser.runtime.sendMessage({ type: PROGRESS_CSV_REQUEST_MESSAGE_TYPE }).catch(() => null);
+  if (csvResponse?.csv) {
+    saveCsvFile(csvResponse.csv, createCsvFileName(new Date()));
+  } else {
+    appendLogLine("Could not get the progress table as CSV.");
+  }
+}
+
+// a link with a download attribute lets Firefox save the file like any other download
+function saveCsvFile(csvText, csvFileName) {
+  const csvUrl = URL.createObjectURL(new Blob([csvText], { type: CSV_FILE_TYPE }));
+  const downloadLink = document.createElement("a");
+  downloadLink.href = csvUrl;
+  downloadLink.download = csvFileName;
+  downloadLink.click();
+  setTimeout(() => URL.revokeObjectURL(csvUrl), CSV_URL_LIFETIME_MS);
+}
+
+function createCsvFileName(downloadDate) {
+  const dateParts = [downloadDate.getFullYear(), downloadDate.getMonth() + 1, downloadDate.getDate()];
+  return `${CSV_FILE_NAME_PREFIX}${dateParts.map((datePart) => String(datePart).padStart(2, "0")).join("-")}.csv`;
+}
+
 // a reopened status tab shows the current table without waiting for the next update;
 // without an answer from the background, the table stays empty
 function requestCurrentProgress() {
@@ -253,7 +284,8 @@ function showReceivedProgressTable(progressResponse) {
 if (typeof module !== "undefined") {
   module.exports = {
     STATUS_VIEW_PAGE, PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID, COUNT_ID_SUFFIX, NEW_ENTRIES_ID_SUFFIX, SCROLLED_CLASS,
-    SCROLL_BOTTOM_TOLERANCE_PX, WATCH_MANUAL_TAB_MESSAGE_TYPE, EMPTY_TAB_URL,
+    SCROLL_BOTTOM_TOLERANCE_PX, WATCH_MANUAL_TAB_MESSAGE_TYPE, EMPTY_TAB_URL, PROGRESS_CSV_REQUEST_MESSAGE_TYPE,
+    CSV_BUTTON_ID, CSV_URL_LIFETIME_MS,
     openOrFocusStatusTab, handleStatusViewMessage, initStatusView,
   };
 }

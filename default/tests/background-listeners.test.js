@@ -1,12 +1,13 @@
 const { STATUS_MESSAGE_TYPE } = require("../src/status-report");
-const { WATCH_MANUAL_TAB_MESSAGE_TYPE } = require("../src/status-view");
+const { WATCH_MANUAL_TAB_MESSAGE_TYPE, PROGRESS_CSV_REQUEST_MESSAGE_TYPE } = require("../src/status-view");
 global.STATUS_MESSAGE_TYPE = STATUS_MESSAGE_TYPE;
 global.WATCH_MANUAL_TAB_MESSAGE_TYPE = WATCH_MANUAL_TAB_MESSAGE_TYPE;
+global.PROGRESS_CSV_REQUEST_MESSAGE_TYPE = PROGRESS_CSV_REQUEST_MESSAGE_TYPE;
 const backgroundListeners = require("../background-listeners");
 const {
   registerBackgroundListeners, handleResponseHeaders, handleMessage,
   GET_PROGRESS_MESSAGE_TYPE, RECORD_PROGRESS_MESSAGE_TYPE, TAB_ID_REQUEST_MESSAGE_TYPE, START_JOB_MESSAGE_TYPE,
-  SAVE_LOG_MESSAGE_TYPE, ARM_CAPTURE_MESSAGE_TYPE, CAPTURE_LINK_MESSAGE_TYPE,
+  ARM_CAPTURE_MESSAGE_TYPE, CAPTURE_LINK_MESSAGE_TYPE,
 } = backgroundListeners;
 
 const JOB_DOI = "10.1234/doi";
@@ -44,9 +45,9 @@ function mockBackgroundEnvironment() {
     processIncomingPdfData: jest.fn(),
     recordCapture: jest.fn(),
     recordContentProgress: jest.fn(),
+    renderProgressCsv: jest.fn().mockReturnValue('"doi","pdf path"\n'),
     renderProgressTableHtml: jest.fn().mockReturnValue("<table></table>"),
     reportStatus: jest.fn(),
-    saveLog: jest.fn(),
     startJob: jest.fn().mockResolvedValue(undefined),
     storeDetailsInSessionData: jest.fn(),
     watchManualTab: jest.fn().mockResolvedValue(undefined),
@@ -173,16 +174,14 @@ describe("handleMessage", () => {
     expect(self.startJob).toHaveBeenCalledWith(JOB_DOI);
   });
 
-  test("saves the download log", () => {
-    handleMessageFromTab({ type: SAVE_LOG_MESSAGE_TYPE });
-    // handleSaveLogMessage
-    expect(self.saveLog).toHaveBeenCalledWith("");
-  });
-
   test("arms a capture for the tab in the message", () => {
     handleMessageFromTab({ type: ARM_CAPTURE_MESSAGE_TYPE, doi: JOB_DOI, tabId: MESSAGE_TAB_ID });
     // handleArmCaptureMessage
     expect(self.armCaptureOnly).toHaveBeenCalledWith(JOB_DOI, MESSAGE_TAB_ID);
+  });
+
+  test("answers a CSV request with the progress table as CSV", async () => {
+    await expect(handleMessageFromTab({ type: "get-progress-csv" })).resolves.toEqual({ csv: '"doi","pdf path"\n' });
   });
 
   test("watches the tab in the message for a PDF found by hand", () => {

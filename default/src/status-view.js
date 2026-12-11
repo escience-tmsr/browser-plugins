@@ -21,6 +21,9 @@ const DOI_LIST_FILE_INPUT_ID = "doi-list-file";
 const STOP_DOI_LIST_BUTTON_ID = "stop-doi-list";
 const DOI_LIST_LINE_BREAK_PATTERN = /\r\n|\r|\n/;
 const DOI_LIST_COMMENT_START = "#";
+const GET_DOWNLOAD_FOLDER_MESSAGE_TYPE = "get-download-folder";
+const SET_DOWNLOAD_FOLDER_MESSAGE_TYPE = "set-download-folder";
+const DOWNLOAD_FOLDER_INPUT_ID = "download-folder";
 const PRIMARY_MOUSE_BUTTON = 0;
 const MIDDLE_MOUSE_BUTTON = 1;
 const EMPTY_TAB_URL = "about:blank";
@@ -189,8 +192,9 @@ function initStatusView() {
   watchLinkClicks(findScrollArea(PROGRESS_ELEMENT_ID));
   document.getElementById(CSV_BUTTON_ID).addEventListener("click", requestProgressCsvSave);
   watchDoiListButtons(document.getElementById(DOI_LIST_FILE_INPUT_ID));
+  watchDownloadFolderField(document.getElementById(DOWNLOAD_FOLDER_INPUT_ID));
   browser.runtime.onMessage.addListener(handleStatusViewMessage);
-  return requestCurrentProgress();
+  return Promise.all([requestCurrentProgress(), requestDownloadFolder(document.getElementById(DOWNLOAD_FOLDER_INPUT_ID))]);
 }
 
 function watchScrolling(scrollArea) {
@@ -285,6 +289,29 @@ function requestDoiListStop() {
     .catch(() => appendLogLine("Could not stop the DOI list."));
 }
 
+// the field's text is used when the field is left or Enter is pressed, not while it is being typed
+function watchDownloadFolderField(folderInput) {
+  folderInput.addEventListener("change", () => requestDownloadFolderChange(folderInput));
+}
+
+// the background checks the name, and answers with the folder in use, which is the old one for a refused name
+function requestDownloadFolderChange(folderInput) {
+  return browser.runtime.sendMessage({ type: SET_DOWNLOAD_FOLDER_MESSAGE_TYPE, folderName: folderInput.value })
+    .then((folderResponse) => showDownloadFolder(folderInput, folderResponse))
+    .catch(() => appendLogLine("Could not change the download folder."));
+}
+
+// without an answer from the background, the field stays empty
+function requestDownloadFolder(folderInput) {
+  return browser.runtime.sendMessage({ type: GET_DOWNLOAD_FOLDER_MESSAGE_TYPE })
+    .then((folderResponse) => showDownloadFolder(folderInput, folderResponse))
+    .catch(() => {});
+}
+
+function showDownloadFolder(folderInput, folderResponse) {
+  folderInput.value = folderResponse.downloadFolder;
+}
+
 // a reopened status tab shows the current table without waiting for the next update;
 // without an answer from the background, the table stays empty
 function requestCurrentProgress() {
@@ -305,7 +332,7 @@ if (typeof module !== "undefined") {
     STATUS_VIEW_PAGE, PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID, COUNT_ID_SUFFIX, NEW_ENTRIES_ID_SUFFIX, SCROLLED_CLASS,
     SCROLL_BOTTOM_TOLERANCE_PX, WATCH_MANUAL_TAB_MESSAGE_TYPE, EMPTY_TAB_URL, SAVE_PROGRESS_CSV_MESSAGE_TYPE,
     CSV_BUTTON_ID, START_DOI_LIST_MESSAGE_TYPE, STOP_DOI_LIST_MESSAGE_TYPE, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID,
-    STOP_DOI_LIST_BUTTON_ID,
+    STOP_DOI_LIST_BUTTON_ID, GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, SET_DOWNLOAD_FOLDER_MESSAGE_TYPE, DOWNLOAD_FOLDER_INPUT_ID,
     openOrFocusStatusTab, handleStatusViewMessage, initStatusView,
   };
 }

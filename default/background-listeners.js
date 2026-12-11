@@ -2,10 +2,11 @@ const GET_PROGRESS_MESSAGE_TYPE = "get-progress";
 const RECORD_PROGRESS_MESSAGE_TYPE = "record-progress";
 const TAB_ID_REQUEST_MESSAGE_TYPE = "what-is-my-tabid";
 // STATUS_MESSAGE_TYPE defined in src/status-report.js, and WATCH_MANUAL_TAB_MESSAGE_TYPE,
-// SAVE_PROGRESS_CSV_MESSAGE_TYPE, START_DOI_LIST_MESSAGE_TYPE and STOP_DOI_LIST_MESSAGE_TYPE in src/status-view.js,
-// all loaded via manifest.json
+// SAVE_PROGRESS_CSV_MESSAGE_TYPE, START_DOI_LIST_MESSAGE_TYPE, STOP_DOI_LIST_MESSAGE_TYPE,
+// GET_DOWNLOAD_FOLDER_MESSAGE_TYPE and SET_DOWNLOAD_FOLDER_MESSAGE_TYPE in src/status-view.js, all loaded via manifest.json
 const UNREPORTED_MESSAGE_TYPES = new Set([
   STATUS_MESSAGE_TYPE, GET_PROGRESS_MESSAGE_TYPE, RECORD_PROGRESS_MESSAGE_TYPE, TAB_ID_REQUEST_MESSAGE_TYPE,
+  GET_DOWNLOAD_FOLDER_MESSAGE_TYPE,
 ]);
 const START_JOB_MESSAGE_TYPE = "start-job";
 const ARM_CAPTURE_MESSAGE_TYPE = "arm_capture_for_tab";
@@ -22,6 +23,8 @@ const MESSAGE_HANDLERS = new Map([
   [SAVE_PROGRESS_CSV_MESSAGE_TYPE, handleSaveProgressCsvMessage],
   [START_DOI_LIST_MESSAGE_TYPE, handleStartDoiListMessage],
   [STOP_DOI_LIST_MESSAGE_TYPE, handleStopDoiListMessage],
+  [GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, handleGetDownloadFolderMessage],
+  [SET_DOWNLOAD_FOLDER_MESSAGE_TYPE, handleSetDownloadFolderMessage],
 ]);
 
 const PAGE_REQUESTS_FILTER = { urls: ["<all_urls>"], types: ["main_frame"] };
@@ -38,9 +41,12 @@ let jobTimeLimitId = null;
 let runningDoiList = null;
 let listPauseTimeoutId = null;
 const manualPdfCopies = new Map();
+let chosenDownloadFolder = null;
 
 // main entry point, called from penultimate line
 function registerBackgroundListeners() {
+  // the folder chosen in an earlier session is kept in the extension's storage
+  self.restoreChosenDownloadFolder();
   browser.webRequest.onHeadersReceived.addListener(handleResponseHeaders, ALL_RESPONSES_FILTER, RESPONSE_LISTENER_OPTIONS);
   // function calls preceded by self involve functions defined elsewhere
   browser.webRequest.onBeforeRequest.addListener(self.checkPageRequest, PAGE_REQUESTS_FILTER, REQUEST_LISTENER_OPTIONS);
@@ -135,6 +141,14 @@ function handleCaptureLinkMessage(message, sender) {
     reportRejectedCaptureLink(tabId, message.pdfUrl);
     return self.finishJob(message.doi, "link not followed");
   }
+}
+
+function handleGetDownloadFolderMessage() {
+  return Promise.resolve({ downloadFolder: self.readDownloadFolder() });
+}
+
+function handleSetDownloadFolderMessage(message) {
+  return self.chooseDownloadFolder(message.folderName);
 }
 
 function handleStartDoiListMessage(message) {

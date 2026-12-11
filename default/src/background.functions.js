@@ -18,6 +18,8 @@ const MAIN_FRAME_REQUEST_TYPE = "main_frame";
 const COMPLETE_DOWNLOAD_STATE = "complete";
 const FINISHED_DOWNLOAD_STATES = new Set([COMPLETE_DOWNLOAD_STATE, "interrupted"]);
 const ACCESS_DENIED_STATUS_CODES = new Set([401, 403]);
+const EMPTY_PAGE_URL = "about:blank";
+const WEB_ADDRESS_PATTERN = /^https?:/;
 
 // global variables captureSession, downloadLog, jobPageCounter and pageLoadTimeoutId are declared in background-listeners.js
 // browser, clearTimeout, setTimeout, Blob and URL are provided by the environment
@@ -90,12 +92,18 @@ function readErrorMessage(error) {
   return error?.message || error;
 }
 
+// the robots.txt check recognises the job's tab only after the job has been stored, so the tab starts empty
 function openDoiPageInBackgroundTab(normalizedDoi, doiUrl) {
-  return browser.tabs.create({ url: doiUrl, active: false })
-    .then((createdTab) => storeJobForTab(normalizedDoi, doiUrl, createdTab))
+  return browser.tabs.create({ url: EMPTY_PAGE_URL, active: false })
+    .then((createdTab) => startJobInTab(normalizedDoi, doiUrl, createdTab))
     .catch((error) => {
       self.reportStatus(`Could not start job: ${readErrorMessage(error)}`, true);
     });
+}
+
+async function startJobInTab(normalizedDoi, doiUrl, createdTab) {
+  await storeJobForTab(normalizedDoi, doiUrl, createdTab);
+  await browser.tabs.update(createdTab.id, { url: doiUrl });
 }
 
 function storeJobForTab(normalizedDoi, doiUrl, createdTab) {
@@ -397,16 +405,88 @@ function readInterruptReason(downloadDelta, downloadItem) {
 }
 
 // saveLog is an entry point function
+// checkPageRequest is an entry point function
+async function checkPageRequest(requestDetails) {
+  const storedJob = await readJobFromStorage();
+  if (isRequestInJobTab(storedJob, requestDetails)) {
+    return checkJobPageRequest(storedJob, requestDetails);
+  } else {
+    return {};
+  }
+}
+
+function readJobFromStorage() {
+  return browser.storage.local.get("job").then((storedValues) => storedValues.job);
+}
+
+function isRequestInJobTab(storedJob, requestDetails) {
+  return storedJob !== undefined && storedJob.tabId === requestDetails.tabId;
+}
+
+async function checkJobPageRequest(storedJob, requestDetails) {
+  const accessDecision = await self.checkRobotsAccess(requestDetails.url);
+  if (accessDecision.accessAllowed) {
+    return {};
+  } else {
+    return blockPageRequest(storedJob.doi, requestDetails, accessDecision.blockReason);
+  }
+}
+
+function blockPageRequest(doi, requestDetails, blockReason) {
+  self.reportStatus(`🚫 Not visiting ${requestDetails.url}: ${blockReason}`, true);
+  recordPageRequestBlock(doi, requestDetails, blockReason);
+  return { cancel: true };
+}
+
+function recordPageRequestBlock(doi, requestDetails, blockReason) {
+  if (isWaitingCapture(captureSession)) {
+    recordCaptureBlock(requestDetails.url, blockReason);
+  } else if (isRequestedByPage(requestDetails)) {
+    recordProgressStage(doi, jobPageCounter + 1, self.STAGE_PDF_CAPTURE, createBlockStatus(blockReason), requestDetails.url);
+  } else {
+    recordPageBlock(doi, requestDetails.url, blockReason);
+  }
+}
+
+function isWaitingCapture(currentSession) {
+  return currentSession !== null && !currentSession.sawPdf;
+}
+
+function recordCaptureBlock(blockedUrl, blockReason) {
+  clearTimeout(captureSession.timeoutId);
+  recordCaptureFailure(captureSession, self.STATUS_ACCESS_ERROR, blockReason, blockedUrl);
+  endCaptureSession();
+}
+
+// a page that moves on by itself stays in the tab, and its content script reports it as loaded in the page stage
+function isRequestedByPage(requestDetails) {
+  return WEB_ADDRESS_PATTERN.test(requestDetails.originUrl ?? "");
+}
+
+function createBlockStatus(blockReason) {
+  return `${self.STATUS_ACCESS_ERROR}: ${blockReason}`;
+}
+
+// the page-load timeout of a row waiting for its page would overwrite the block
+function recordPageBlock(doi, blockedUrl, blockReason) {
+  if (pageLoadTimeoutId !== null) {
+    cancelPageLoadTimeout();
+  } else {
+    jobPageCounter++;
+  }
+  recordProgressStage(doi, jobPageCounter + 1, self.STAGE_PUBLISHER_PAGE, createBlockStatus(blockReason), blockedUrl);
+}
+
 async function saveLog(downloadLogCsv) {
   await downloadAsFile(new Blob([downloadLogCsv], { type: CSV_CONTENT_TYPE }), { filename: LOG_FILENAME, conflictAction: "uniquify" });
   self.reportStatus("Saved logfile to Downloads directory");
 }
 
 const exportedBackgroundFunctions = {
-  armCapture, armCaptureAndNavigate, armCaptureOnly, isAttachmentResponse, isCapturingPdfInTab, isPaywallUrl,
-  isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture, recordCaptureFailure,
-  recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi, saveLog,
-  sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
+  armCapture, armCaptureAndNavigate, armCaptureOnly, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
+  isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
+  recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
+  saveLog, sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
 };
 
 /* istanbul ignore next */

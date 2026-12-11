@@ -436,6 +436,7 @@ function recordCompletedManualDownload(manualRow, downloadItem) {
   const fileName = readFileBasename(downloadItem.filename);
   self.reportStatus(`📥 PDF downloaded by hand for ${manualRow.doi}: ${fileName}`);
   recordDownload(manualRow, `${self.STATUS_SUCCESS}: downloaded by hand`, fileName);
+  self.recordSavedPdfPath(manualRow.doi, manualRow.pageNumber, downloadItem.filename);
 }
 
 function isCaptureDownload(activeSession, downloadItem) {
@@ -454,6 +455,7 @@ function recordDownloadOutcome(finishedSession, downloadDelta, downloadItem) {
 function recordCompletedDownload(finishedSession, downloadItem) {
   self.reportStatus(`✅ Saved PDF to ${downloadItem.filename}`);
   recordDownload(finishedSession, self.STATUS_SUCCESS, readFileBasename(downloadItem.filename));
+  self.recordSavedPdfPath(finishedSession.doi, finishedSession.pageNumber, downloadItem.filename);
   downloadLog = downloadLog.concat(finishedSession.doi, ",", downloadItem.filename, "\n");
 }
 

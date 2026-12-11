@@ -38,6 +38,7 @@ function mockOtherBackgroundScripts() {
     ...STATUS_CONSTANTS,
     ...STAGE_CONSTANTS,
     openOrFocusStatusTab: jest.fn().mockResolvedValue({}),
+    recordSavedPdfPath: jest.fn(),
     recordStage: jest.fn(),
     renderProgressTableHtml: jest.fn().mockReturnValue(PROGRESS_TABLE_HTML),
     reportStatus: jest.fn(),
@@ -786,6 +787,7 @@ describe("processDownloadChange", () => {
     expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_DOWNLOAD, `${STATUS_SUCCESS}: downloaded by hand`, PDF_FILENAME);
     // recordFinishedDownload / recordManualDownloadOutcome / recordCompletedManualDownload
     expect(self.reportStatus).toHaveBeenCalledWith(`📥 PDF downloaded by hand for ${DOI}: ${PDF_FILENAME}`);
+    expect(self.recordSavedPdfPath).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, SAVED_PATH);
     // recordFinishedDownload / recordManualDownloadOutcome / startManualRow / recordManualPublisherPage / recordProgressStage
     expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PUBLISHER_PAGE, `${STATUS_SUCCESS}: opened by hand`, CLICKED_URL);
     // recordFinishedDownload / takeManualDownload
@@ -818,6 +820,7 @@ describe("processDownloadChange", () => {
     expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PDF_DOWNLOAD, STATUS_SUCCESS, PDF_FILENAME);
     // recordFinishedDownload / recordDownloadOutcome / recordCompletedDownload
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching(SAVED_PATH));
+    expect(self.recordSavedPdfPath).toHaveBeenCalledWith(DOI, 1, SAVED_PATH);
     expect(global.downloadLog).toBe(`${DOI},${SAVED_PATH}\n`);
     // recordFinishedDownload / endCaptureSession
     expect(global.captureSession).toBe(null);

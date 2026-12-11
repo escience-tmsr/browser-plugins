@@ -1,8 +1,8 @@
 const GET_PROGRESS_MESSAGE_TYPE = "get-progress";
 const RECORD_PROGRESS_MESSAGE_TYPE = "record-progress";
 const TAB_ID_REQUEST_MESSAGE_TYPE = "what-is-my-tabid";
-// STATUS_MESSAGE_TYPE defined in src/status-report.js, and WATCH_MANUAL_TAB_MESSAGE_TYPE in src/status-view.js,
-// both loaded via manifest.json
+// STATUS_MESSAGE_TYPE defined in src/status-report.js, and WATCH_MANUAL_TAB_MESSAGE_TYPE and
+// PROGRESS_CSV_REQUEST_MESSAGE_TYPE in src/status-view.js, all loaded via manifest.json
 const UNREPORTED_MESSAGE_TYPES = new Set([
   STATUS_MESSAGE_TYPE, GET_PROGRESS_MESSAGE_TYPE, RECORD_PROGRESS_MESSAGE_TYPE, TAB_ID_REQUEST_MESSAGE_TYPE,
 ]);
@@ -20,6 +20,7 @@ const MESSAGE_HANDLERS = new Map([
   [ARM_CAPTURE_MESSAGE_TYPE, handleArmCaptureMessage],
   [CAPTURE_LINK_MESSAGE_TYPE, handleCaptureLinkMessage],
   [WATCH_MANUAL_TAB_MESSAGE_TYPE, handleWatchManualTabMessage],
+  [PROGRESS_CSV_REQUEST_MESSAGE_TYPE, handleProgressCsvRequestMessage],
 ]);
 
 const PAGE_REQUESTS_FILTER = { urls: ["<all_urls>"], types: ["main_frame"] };
@@ -134,6 +135,10 @@ function handleCaptureLinkMessage(message, sender) {
   } else {
     reportRejectedCaptureLink(tabId, message.pdfUrl);
   }
+}
+
+function handleProgressCsvRequestMessage() {
+  return Promise.resolve({ csv: self.renderProgressCsv() });
 }
 
 function handleWatchManualTabMessage(message) {

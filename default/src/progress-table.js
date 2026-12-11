@@ -46,6 +46,16 @@ function recordStage(doi, pageNumber, stageName, stageStatus, stageResult) {
   }
 }
 
+// returns null for a row that does not exist, without creating it
+function readStageCells(doi, pageNumber, stageName) {
+  const tableRow = progressTableRows.get(createRowKey(doi, pageNumber));
+  if (tableRow !== undefined) {
+    return { stageStatus: tableRow.stageStatuses[stageName], stageResult: tableRow.stageResults[stageName] };
+  } else {
+    return null;
+  }
+}
+
 function renderProgressTableHtml() {
   const headerCells = COLUMN_NAMES.map((columnName) => `<th>${escapeHtml(columnName)}</th>`).join("");
   const bodyRows = [...progressTableRows.values()].map((row) => renderRowHtml(row)).join("");
@@ -155,6 +165,7 @@ const exported = {
   STAGE_PDF_LINK,
   STAGE_PDF_CAPTURE,
   STAGE_PDF_DOWNLOAD,
+  readStageCells,
   recordStage,
   renderProgressTableHtml,
 };

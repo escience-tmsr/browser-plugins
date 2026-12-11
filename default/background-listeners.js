@@ -29,7 +29,6 @@ const REQUEST_LISTENER_OPTIONS = ["blocking"];
 const ALL_RESPONSES_FILTER = { urls: ["<all_urls>"] };
 const RESPONSE_LISTENER_OPTIONS = ["blocking", "responseHeaders"];
 const PAGE_RESPONSES_FILTER = { urls: ["<all_urls>"], types: ["main_frame", "sub_frame"] };
-const PAGE_RESPONSE_LISTENER_OPTIONS = ["responseHeaders"];
 
 let captureSession = null;
 let jobPageCounter = 0;
@@ -38,18 +37,19 @@ let runningJobDoi = null;
 let jobTimeLimitId = null;
 let runningDoiList = null;
 let listPauseTimeoutId = null;
+const manualPdfCopies = new Map();
 
 // main entry point, called from penultimate line
 function registerBackgroundListeners() {
   browser.webRequest.onHeadersReceived.addListener(handleResponseHeaders, ALL_RESPONSES_FILTER, RESPONSE_LISTENER_OPTIONS);
   // function calls preceded by self involve functions defined elsewhere
   browser.webRequest.onBeforeRequest.addListener(self.checkPageRequest, PAGE_REQUESTS_FILTER, REQUEST_LISTENER_OPTIONS);
-  browser.webRequest.onHeadersReceived.addListener(self.noticeManualTabResponse, PAGE_RESPONSES_FILTER, PAGE_RESPONSE_LISTENER_OPTIONS);
-  browser.downloads.onCreated.addListener(self.assignManualDownload);
+  browser.webRequest.onHeadersReceived.addListener(self.noticeManualTabResponse, PAGE_RESPONSES_FILTER,
+                                                   RESPONSE_LISTENER_OPTIONS);
   browser.downloads.onChanged.addListener(self.processDownloadChange);
   browser.tabs.onCreated.addListener(self.watchTabOpenedFromManualTab);
   browser.tabs.onRemoved.addListener(self.forgetManualTab);
-  browser.runtime.onStartup.addListener(self.forgetManualTabsAndDownloads);
+  browser.runtime.onStartup.addListener(self.forgetAllManualTabs);
   browser.runtime.onMessage.addListener(handleMessage);
 }
 

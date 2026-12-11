@@ -95,6 +95,19 @@ describe("recordStage", () => {
   });
 });
 
+describe("readStageCells", () => {
+  test("returns the status and result of a row's stage", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    expect(progressTable.readStageCells(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE))
+      .toEqual({ stageStatus: STATUS_SUCCESS, stageResult: PAGE_URL });
+  });
+
+  test("returns null for a row that does not exist, without creating it", () => {
+    expect(progressTable.readStageCells(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE)).toBeNull();
+    expect(progressTable.renderProgressTableHtml()).toContain("<tbody></tbody>");
+  });
+});
+
 describe("renderProgressTableHtml", () => {
   test("renders a table with a header row and no data rows when empty", () => {
     const tableHtml = progressTable.renderProgressTableHtml();

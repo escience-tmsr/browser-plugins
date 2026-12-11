@@ -2,6 +2,7 @@ const { STATUS_SUCCESS, STATUS_NOT_FOUND } = require("../src/progress-table");
 const {
   STATUS_VIEW_PAGE, PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID, COUNT_ID_SUFFIX, NEW_ENTRIES_ID_SUFFIX, SCROLLED_CLASS,
   SCROLL_BOTTOM_TOLERANCE_PX, CSV_BUTTON_ID, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID, STOP_DOI_LIST_BUTTON_ID,
+  DOWNLOAD_FOLDER_INPUT_ID,
 } = require("../src/status-view");
 
 const DOI = "10.1000/example";
@@ -16,6 +17,7 @@ const TWO_ROWS_HTML = TABLE_HTML.replace("</tbody>", "<tr><td></td></tr></tbody>
 const LOG_TEXT = "PDF response detected; capturing…";
 const LOG_TEXTS = [LOG_TEXT, `✅ Saved PDF to ${DOI.replace("/", "_")}.pdf`];
 const UNSAFE_TEXT = "<b>not bold</b>";
+const SESSION_FOLDER = "tmsr-20261211-143005";
 // jsdom does not lay out pages, so each scrolling area gets its size by hand:
 // CONTENT_HEIGHT of content, of which VIEW_HEIGHT is visible
 const CONTENT_HEIGHT = 500;
@@ -35,6 +37,7 @@ function createPaneHtml(scrollAreaId) {
 function setUpStatusPage() {
   document.body.innerHTML = `<button id="${CSV_BUTTON_ID}"></button><button id="${DOI_LIST_BUTTON_ID}"></button>` +
     `<button id="${STOP_DOI_LIST_BUTTON_ID}"></button><input type="file" id="${DOI_LIST_FILE_INPUT_ID}" hidden>` +
+    `<input type="text" id="${DOWNLOAD_FOLDER_INPUT_ID}">` +
     createPaneHtml(PROGRESS_ELEMENT_ID) + createPaneHtml(LOG_ELEMENT_ID);
 }
 
@@ -56,6 +59,15 @@ function setScrollPosition(scrollArea, scrollTop) {
   Object.defineProperty(scrollArea, "scrollTop", { value: scrollTop, writable: true, configurable: true });
 }
 
+// the background's answers to the status tab's requests when it opens
+function answerBackgroundRequest(message) {
+  if (message.type === "get-download-folder") {
+    return { downloadFolder: SESSION_FOLDER };
+  } else {
+    return { html: TABLE_HTML };
+  }
+}
+
 beforeEach(() => {
   jest.resetModules();
   document.body.innerHTML = "";
@@ -63,7 +75,8 @@ beforeEach(() => {
     runtime: {
       getURL: jest.fn((pagePath) => EXTENSION_BASE_URL + pagePath),
       onMessage: { addListener: jest.fn() },
-      sendMessage: jest.fn().mockResolvedValue({ html: TABLE_HTML }),
+      // requestCurrentProgress and requestDownloadFolder
+      sendMessage: jest.fn((message) => Promise.resolve(answerBackgroundRequest(message))),
     },
     tabs: {
       query: jest.fn().mockResolvedValue([]),
@@ -489,6 +502,70 @@ describe("processing a DOI list", () => {
     await waitForListRequest();
     // watchDoiListButtons / requestDoiListStop / appendLogLine
     expect(findLogArea().textContent).toBe("Could not stop the DOI list.");
+  });
+});
+
+describe("the download folder", () => {
+  function findFolderInput() {
+    return document.getElementById(DOWNLOAD_FOLDER_INPUT_ID);
+  }
+
+  function waitForFolderRequest() {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  beforeEach(async () => {
+    setUpStatusPage();
+    await statusView.initStatusView();
+  });
+
+  test("shows the folder in use when the status tab opens", () => {
+    // requestDownloadFolder / showDownloadFolder
+    expect(findFolderInput().value).toBe(SESSION_FOLDER);
+  });
+
+  // jsdom does not leave fields, so the change event that Firefox sends then is sent by hand
+  function changeFolderField(folderName) {
+    findFolderInput().value = folderName;
+    findFolderInput().dispatchEvent(new Event("change"));
+  }
+
+  test("asks the background to use the changed folder, and shows the folder in use", async () => {
+    // requestDownloadFolderChange
+    browser.runtime.sendMessage.mockResolvedValue({ downloadFolder: "papers" });
+    changeFolderField(" papers ");
+    await waitForFolderRequest();
+    // watchDownloadFolderField / requestDownloadFolderChange
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "set-download-folder", folderName: " papers " });
+    // watchDownloadFolderField / requestDownloadFolderChange / showDownloadFolder
+    expect(findFolderInput().value).toBe("papers");
+  });
+
+  test("does not use the text while it is being typed", async () => {
+    browser.runtime.sendMessage.mockClear();
+    findFolderInput().value = "pap";
+    findFolderInput().dispatchEvent(new Event("input"));
+    await waitForFolderRequest();
+    // watchDownloadFolderField / requestDownloadFolderChange
+    expect(browser.runtime.sendMessage).not.toHaveBeenCalled();
+  });
+
+  test("reports in the log when the folder cannot be changed", async () => {
+    // requestDownloadFolderChange
+    browser.runtime.sendMessage.mockRejectedValue(new Error("no receiver"));
+    changeFolderField("papers");
+    await waitForFolderRequest();
+    // watchDownloadFolderField / requestDownloadFolderChange / appendLogLine
+    expect(findLogArea().textContent).toBe("Could not change the download folder.");
+  });
+
+  test("leaves the field empty when the background has no answer", async () => {
+    setUpStatusPage();
+    // requestDownloadFolder
+    browser.runtime.sendMessage.mockRejectedValue(new Error("no receiver"));
+    await statusView.initStatusView();
+    // requestDownloadFolder / showDownloadFolder
+    expect(findFolderInput().value).toBe("");
   });
 });
 

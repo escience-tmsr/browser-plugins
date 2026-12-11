@@ -4,6 +4,9 @@ const PAGE_LOAD_PENDING_REASON = "waiting for the page to load";
 const OBJECT_URL_LIFETIME_MS = 30000;
 const SESSION_FOLDER_PREFIX = "tmsr-";
 const CSV_FILE_NAME_PREFIX = "doi-progress-";
+const DOWNLOAD_FOLDER_STORAGE_KEY = "downloadFolder";
+// characters that Firefox does not allow in file and folder names, besides the / between folders
+const REFUSED_FOLDER_NAME_CHARACTERS = /[<>:"\\|?*\u0000-\u001f]/;
 const CSV_FILE_TYPE = "text/csv";
 const ATTACHMENT_DISPOSITION_PATTERN = /^\s*attachment/i;
 const JOB_TIME_LIMIT_MS = 2 * 60 * 1000;
@@ -35,7 +38,7 @@ const MANUAL_PDF_FILE_NAME_END = "-by-hand.pdf";
 const SESSION_FOLDER_NAME = createSessionFolderName(new Date());
 
 // global variables captureSession, jobPageCounter, pageLoadTimeoutId, runningJobDoi, jobTimeLimitId, runningDoiList,
-// listPauseTimeoutId and manualPdfCopies are declared in background-listeners.js
+// listPauseTimeoutId, manualPdfCopies and chosenDownloadFolder are declared in background-listeners.js
 // EMPTY_TAB_URL is defined in src/status-view.js, loaded via manifest.json
 // browser, clearTimeout, setTimeout, Blob and URL are provided by the environment
 // calls to functions preceded by self involve functions defined in other files
@@ -508,14 +511,19 @@ async function savePdfChunks(pdfCaptureSession, responseFilter, pdfChunks, pdfFi
   try {
     responseFilter.disconnect();
     const pdfBlob = new Blob(pdfChunks, { type: PDF_CONTENT_TYPE });
-    await downloadAsFile(pdfBlob, { filename: createSessionFilePath(pdfFilename), saveAs: false });
+    await downloadAsFile(pdfBlob, { filename: createDownloadFilePath(pdfFilename), saveAs: false });
   } catch (error) {
     failPdfDownload(pdfCaptureSession, `Saving PDF failed: ${error.message}`, pdfFilename);
   }
 }
 
-function createSessionFilePath(fileName) {
-  return `${SESSION_FOLDER_NAME}/${fileName}`;
+function createDownloadFilePath(fileName) {
+  return `${readDownloadFolder()}/${fileName}`;
+}
+
+// readDownloadFolder is an entry point function
+function readDownloadFolder() {
+  return chosenDownloadFolder ?? SESSION_FOLDER_NAME;
 }
 
 function downloadAsFile(fileBlob, downloadOptions) {
@@ -830,7 +838,7 @@ async function saveManualPdfCopy(manualTab, responseFilter, pdfChunks) {
   const copyUrl = URL.createObjectURL(new Blob(pdfChunks, { type: PDF_CONTENT_TYPE }));
   manualPdfCopies.set(copyUrl, manualTab);
   try {
-    const copyFilePath = createSessionFilePath(makeManualPdfFilename(manualTab.doi));
+    const copyFilePath = createDownloadFilePath(makeManualPdfFilename(manualTab.doi));
     await downloadObjectUrl(copyUrl, { filename: copyFilePath, saveAs: false });
   } catch (error) {
     manualPdfCopies.delete(copyUrl);
@@ -854,15 +862,15 @@ function createManualRow(manualTab) {
 
 // saveProgressCsv is an entry point function
 async function saveProgressCsv() {
-  const csvFilePath = createSessionFilePath(createCsvFileName(new Date()));
+  const csvFilePath = createDownloadFilePath(createCsvFileName());
   const csvBlob = new Blob([self.renderProgressCsv()], { type: CSV_FILE_TYPE });
   await downloadAsFile(csvBlob, { filename: csvFilePath, saveAs: false, conflictAction: "uniquify" });
   self.reportStatus(`Saved the progress table to ${csvFilePath}`);
 }
 
-function createCsvFileName(saveDate) {
-  const dateText = [saveDate.getFullYear(), saveDate.getMonth() + 1, saveDate.getDate()].map(formatTwoDigits).join("-");
-  return `${CSV_FILE_NAME_PREFIX}${dateText}.csv`;
+// the folder's name in the file's name tells the CSVs of different folders apart
+function createCsvFileName() {
+  return `${CSV_FILE_NAME_PREFIX}${readDownloadFolder().replaceAll("/", "_")}.csv`;
 }
 
 // Firefox does not allow colons in file names, so the parts of the time are not separated
@@ -876,6 +884,40 @@ function formatTwoDigits(dateNumber) {
   return String(dateNumber).padStart(2, "0");
 }
 
+// chooseDownloadFolder is an entry point function
+// an empty name brings back the session's own folder
+async function chooseDownloadFolder(requestedFolderName) {
+  const folderName = requestedFolderName.trim();
+  if (isValidFolderName(folderName)) {
+    await storeChosenDownloadFolder(folderName);
+    self.reportStatus(`Saving files in Downloads/${readDownloadFolder()}`);
+  } else {
+    self.reportStatus(`Cannot save files in Downloads/${folderName}: use folder names separated by /, without . or .. ` +
+                      "and without the characters < > : \" \\ | ? *", true);
+  }
+  return { downloadFolder: readDownloadFolder() };
+}
+
+function isValidFolderName(folderName) {
+  return folderName === "" || folderName.split("/").every(isValidFolderNamePart);
+}
+
+function isValidFolderNamePart(folderNamePart) {
+  return folderNamePart.trim() !== "" && folderNamePart !== "." && folderNamePart !== ".."
+    && !REFUSED_FOLDER_NAME_CHARACTERS.test(folderNamePart);
+}
+
+function storeChosenDownloadFolder(folderName) {
+  chosenDownloadFolder = folderName || null;
+  return browser.storage.local.set({ [DOWNLOAD_FOLDER_STORAGE_KEY]: chosenDownloadFolder });
+}
+
+// restoreChosenDownloadFolder is an entry point function
+async function restoreChosenDownloadFolder() {
+  const storedValues = await browser.storage.local.get(DOWNLOAD_FOLDER_STORAGE_KEY);
+  chosenDownloadFolder = storedValues[DOWNLOAD_FOLDER_STORAGE_KEY] ?? null;
+}
+
 const exportedBackgroundFunctions = {
   armCapture, armCaptureAndNavigate, armCaptureOnly, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
@@ -883,7 +925,7 @@ const exportedBackgroundFunctions = {
   sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
   forgetAllManualTabs, forgetManualTab, noticeManualTabResponse, watchManualTab,
   watchTabOpenedFromManualTab, saveProgressCsv, changeAttachmentToInline, isPageResponse, finishJob, stopJobTimeLimit,
-  startDoiList, stopDoiList,
+  startDoiList, stopDoiList, readDownloadFolder, chooseDownloadFolder, restoreChosenDownloadFolder,
 };
 
 /* istanbul ignore next */

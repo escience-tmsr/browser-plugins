@@ -315,6 +315,81 @@ describe("scroll indicators", () => {
   });
 });
 
+describe("clicking a link in the progress table", () => {
+  const LINK_URL = "https://publisher.example/article/1";
+  const WATCHED_TAB_ID = 31;
+  const LINK_TABLE_HTML = `<table><tbody><tr data-doi="${DOI}" data-page-number="1">` +
+    `<td>${STATUS_SUCCESS}: <a href="${LINK_URL}" target="_blank">${LINK_URL}</a></td><td>no link</td></tr></tbody></table>`;
+
+  function clickInTable(cssSelector, eventType, eventOptions) {
+    const clickEvent = new MouseEvent(eventType, { bubbles: true, cancelable: true, ...eventOptions });
+    findProgressArea().querySelector(cssSelector).dispatchEvent(clickEvent);
+    return clickEvent;
+  }
+
+  function waitForClickHandler() {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  beforeEach(async () => {
+    setUpStatusPage();
+    await statusView.initStatusView();
+    statusView.handleStatusViewMessage({ type: "progress-update", html: LINK_TABLE_HTML });
+    // watchLinkClicks / openClickedLinkInWatchedTab / openWatchedTab
+    browser.tabs.create.mockResolvedValue({ id: WATCHED_TAB_ID });
+    browser.runtime.sendMessage.mockClear();
+  });
+
+  test("opens the link in a new tab that the background watches", async () => {
+    const clickEvent = clickInTable("a", "click", { button: 0 });
+    await waitForClickHandler();
+    expect(clickEvent.defaultPrevented).toBe(true);
+    // watchLinkClicks / openClickedLinkInWatchedTab / openWatchedTab
+    expect(browser.tabs.create).toHaveBeenCalledWith({ url: "about:blank", active: true });
+    // watchLinkClicks / openClickedLinkInWatchedTab / openWatchedTab / createWatchMessage
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith(
+      { type: "watch-manual-tab", tabId: WATCHED_TAB_ID, doi: DOI, pageNumber: "1", clickedUrl: LINK_URL });
+    // watchLinkClicks / openClickedLinkInWatchedTab / openWatchedTab
+    expect(browser.tabs.update).toHaveBeenCalledWith(WATCHED_TAB_ID, { url: LINK_URL });
+  });
+
+  test("loads the clicked page only after the background watches its tab", async () => {
+    clickInTable("a", "click", { button: 0 });
+    await waitForClickHandler();
+    // watchLinkClicks / openClickedLinkInWatchedTab / openWatchedTab
+    expect(browser.runtime.sendMessage.mock.invocationCallOrder[0]).toBeLessThan(browser.tabs.update.mock.invocationCallOrder[0]);
+  });
+
+  test("opens the link in the background for a middle click", async () => {
+    clickInTable("a", "auxclick", { button: 1 });
+    await waitForClickHandler();
+    // watchLinkClicks / openClickedLinkInWatchedTab / openWatchedTab
+    expect(browser.tabs.create).toHaveBeenCalledWith({ url: "about:blank", active: false });
+  });
+
+  test("opens the link in the background for a Ctrl+click", async () => {
+    clickInTable("a", "click", { button: 0, ctrlKey: true });
+    await waitForClickHandler();
+    // watchLinkClicks / openClickedLinkInWatchedTab / openWatchedTab
+    expect(browser.tabs.create).toHaveBeenCalledWith({ url: "about:blank", active: false });
+  });
+
+  test("leaves a right click to the browser", async () => {
+    const clickEvent = clickInTable("a", "auxclick", { button: 2 });
+    await waitForClickHandler();
+    expect(clickEvent.defaultPrevented).toBe(false);
+    // watchLinkClicks / openClickedLinkInWatchedTab / openWatchedTab
+    expect(browser.tabs.create).not.toHaveBeenCalled();
+  });
+
+  test("ignores a click outside a link", async () => {
+    clickInTable("td:last-child", "click", { button: 0 });
+    await waitForClickHandler();
+    // watchLinkClicks / openClickedLinkInWatchedTab / openWatchedTab
+    expect(browser.tabs.create).not.toHaveBeenCalled();
+  });
+});
+
 describe("outside the status page", () => {
   test("loading the script does not register listeners", () => {
     expect(browser.runtime.onMessage.addListener).not.toHaveBeenCalled();

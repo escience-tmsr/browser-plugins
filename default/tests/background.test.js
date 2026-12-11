@@ -1,9 +1,12 @@
+const { EMPTY_TAB_URL } = require("../src/status-view");
+global.EMPTY_TAB_URL = EMPTY_TAB_URL;
 const {
   CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON,
   armCapture, armCaptureAndNavigate, armCaptureOnly, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
   recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
   saveLog, sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
+  forgetAllManualTabs, forgetManualTab, watchManualTab, watchTabOpenedFromManualTab,
 } = require("../src/background.functions");
 const {
   STATUS_SUCCESS, STATUS_NOT_FOUND, STATUS_ACCESS_ERROR, STATUS_SKIPPED, STATUS_PENDING,
@@ -918,6 +921,86 @@ describe("checkPageRequest", () => {
     expect(self.recordStage).toHaveBeenCalledWith(DOI, 2, STAGE_PUBLISHER_PAGE, BLOCK_STATUS, BLOCKED_URL);
     // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / recordPageBlock
     expect(global.jobPageCounter).toBe(1);
+  });
+});
+
+describe("watching tabs opened from the table", () => {
+  const CLICKED_URL = "https://publisher.example/article/1";
+  const OPENED_TAB_ID = 456;
+  const OTHER_TAB_ID = 789;
+
+  function createManualTab(pdfResponses = []) {
+    return { doi: DOI, clickedPageNumber: "1", manualPageLabel: "1 (by hand)", clickedUrl: CLICKED_URL, pdfResponses };
+  }
+
+  function mockStoredManualTabs(manualTabs) {
+    // readManualTabs and storeManualTabs
+    global.browser.storage = {
+      local: { get: jest.fn().mockResolvedValue({ manualTabs }), set: jest.fn().mockResolvedValue(undefined) },
+    };
+  }
+
+  function readStoredManualTabs() {
+    return browser.storage.local.set.mock.calls[0][0].manualTabs;
+  }
+
+  describe("watchManualTab", () => {
+    test("stores the tab with the row's doi and the page label of the new row", async () => {
+      mockStoredManualTabs(undefined);
+      await watchManualTab(TAB_ID, DOI, "1", CLICKED_URL);
+      // storeManualTabs
+      expect(readStoredManualTabs()).toEqual({ [TAB_ID]: createManualTab() });
+      expect(self.reportStatus).toHaveBeenCalledWith(`Watching tab ${TAB_ID} for a PDF found by hand for ${DOI}`);
+    });
+
+    test("keeps the tabs that are watched already", async () => {
+      mockStoredManualTabs({ [OTHER_TAB_ID]: createManualTab() });
+      await watchManualTab(TAB_ID, DOI, "1", CLICKED_URL);
+      // storeManualTabs
+      expect(Object.keys(readStoredManualTabs())).toEqual([String(TAB_ID), String(OTHER_TAB_ID)]);
+    });
+  });
+
+  describe("watchTabOpenedFromManualTab", () => {
+    test("watches a tab opened from a watched tab for the same row, with PDF responses of its own", async () => {
+      mockStoredManualTabs({ [TAB_ID]: createManualTab([{ pdfUrl: "https://publisher.example/1.pdf", pdfFileName: "1.pdf" }]) });
+      await watchTabOpenedFromManualTab({ id: OPENED_TAB_ID, openerTabId: TAB_ID });
+      // storeManualTabs
+      expect(readStoredManualTabs()[OPENED_TAB_ID]).toEqual(createManualTab());
+    });
+
+    test("ignores a tab that was not opened from a watched tab", async () => {
+      mockStoredManualTabs({ [TAB_ID]: createManualTab() });
+      await watchTabOpenedFromManualTab({ id: OPENED_TAB_ID, openerTabId: OTHER_TAB_ID });
+      await watchTabOpenedFromManualTab({ id: OTHER_TAB_ID });
+      // storeManualTabs
+      expect(browser.storage.local.set).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("forgetManualTab", () => {
+    test("forgets a watched tab that was closed", async () => {
+      mockStoredManualTabs({ [TAB_ID]: createManualTab(), [OTHER_TAB_ID]: createManualTab() });
+      await forgetManualTab(TAB_ID);
+      // storeManualTabs
+      expect(Object.keys(readStoredManualTabs())).toEqual([String(OTHER_TAB_ID)]);
+    });
+
+    test("ignores a closed tab that was not watched", async () => {
+      mockStoredManualTabs({ [TAB_ID]: createManualTab() });
+      await forgetManualTab(OTHER_TAB_ID);
+      // storeManualTabs
+      expect(browser.storage.local.set).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("forgetAllManualTabs", () => {
+    test("forgets all watched tabs", async () => {
+      mockStoredManualTabs({ [TAB_ID]: createManualTab() });
+      await forgetAllManualTabs();
+      // storeManualTabs
+      expect(readStoredManualTabs()).toEqual({});
+    });
   });
 });
 

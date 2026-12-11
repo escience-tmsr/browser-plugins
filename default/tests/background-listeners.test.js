@@ -1,5 +1,7 @@
 const { STATUS_MESSAGE_TYPE } = require("../src/status-report");
+const { WATCH_MANUAL_TAB_MESSAGE_TYPE } = require("../src/status-view");
 global.STATUS_MESSAGE_TYPE = STATUS_MESSAGE_TYPE;
+global.WATCH_MANUAL_TAB_MESSAGE_TYPE = WATCH_MANUAL_TAB_MESSAGE_TYPE;
 const backgroundListeners = require("../background-listeners");
 const {
   registerBackgroundListeners, handleResponseHeaders, handleMessage,
@@ -22,7 +24,8 @@ const RESPONSE_LISTENER_OPTIONS = ["blocking", "responseHeaders"];
 function mockBackgroundEnvironment() {
   global.browser = {
     downloads: { onChanged: { addListener: jest.fn() } },
-    runtime: { onMessage: { addListener: jest.fn() } },
+    runtime: { onMessage: { addListener: jest.fn() }, onStartup: { addListener: jest.fn() } },
+    tabs: { onCreated: { addListener: jest.fn() }, onRemoved: { addListener: jest.fn() } },
     webRequest: { onBeforeRequest: { addListener: jest.fn() }, onHeadersReceived: { addListener: jest.fn() } },
   };
   Object.assign(self, {
@@ -30,6 +33,8 @@ function mockBackgroundEnvironment() {
     armCaptureAndNavigate: jest.fn().mockResolvedValue(undefined),
     armCaptureOnly: jest.fn().mockResolvedValue(true),
     checkPageRequest: jest.fn().mockResolvedValue({}),
+    forgetAllManualTabs: jest.fn().mockResolvedValue(undefined),
+    forgetManualTab: jest.fn().mockResolvedValue(undefined),
     isAttachmentResponse: jest.fn().mockReturnValue(false),
     isCapturingPdfInTab: jest.fn().mockReturnValue(true),
     isPdfResponse: jest.fn().mockReturnValue(true),
@@ -42,6 +47,8 @@ function mockBackgroundEnvironment() {
     saveLog: jest.fn(),
     startJob: jest.fn().mockResolvedValue(undefined),
     storeDetailsInSessionData: jest.fn(),
+    watchManualTab: jest.fn().mockResolvedValue(undefined),
+    watchTabOpenedFromManualTab: jest.fn().mockResolvedValue(undefined),
   });
   jest.spyOn(global, "clearTimeout");
   backgroundListeners.captureSession = { sawPdf: false, timeoutId: TIMEOUT_ID, pageNumber: PAGE_NUMBER, lastMainUrl: null };
@@ -68,6 +75,9 @@ describe("registerBackgroundListeners", () => {
     expect(browser.webRequest.onBeforeRequest.addListener)
       .toHaveBeenCalledWith(self.checkPageRequest, PAGE_REQUESTS_FILTER, REQUEST_LISTENER_OPTIONS);
     expect(browser.downloads.onChanged.addListener).toHaveBeenCalledWith(self.processDownloadChange);
+    expect(browser.tabs.onCreated.addListener).toHaveBeenCalledWith(self.watchTabOpenedFromManualTab);
+    expect(browser.tabs.onRemoved.addListener).toHaveBeenCalledWith(self.forgetManualTab);
+    expect(browser.runtime.onStartup.addListener).toHaveBeenCalledWith(self.forgetAllManualTabs);
     expect(browser.runtime.onMessage.addListener).toHaveBeenCalledWith(handleMessage);
   });
 });
@@ -168,6 +178,13 @@ describe("handleMessage", () => {
     handleMessageFromTab({ type: ARM_CAPTURE_MESSAGE_TYPE, doi: JOB_DOI, tabId: MESSAGE_TAB_ID });
     // handleArmCaptureMessage
     expect(self.armCaptureOnly).toHaveBeenCalledWith(JOB_DOI, MESSAGE_TAB_ID);
+  });
+
+  test("watches the tab in the message for a PDF found by hand", () => {
+    const clickedUrl = "https://publisher.example/article/1";
+    handleMessageFromTab({ type: "watch-manual-tab", tabId: MESSAGE_TAB_ID, doi: JOB_DOI, pageNumber: "1", clickedUrl });
+    // handleWatchManualTabMessage
+    expect(self.watchManualTab).toHaveBeenCalledWith(MESSAGE_TAB_ID, JOB_DOI, "1", clickedUrl);
   });
 
   test("reports an unknown message as an error", () => {

@@ -11,6 +11,10 @@ const SCROLL_BOTTOM_TOLERANCE_PX = 5;
 const PROGRESS_TABLE_MESSAGE_TYPE = "progress-update";
 const LOG_LINE_MESSAGE_TYPE = "status";
 const PROGRESS_REQUEST_MESSAGE_TYPE = "get-progress";
+const WATCH_MANUAL_TAB_MESSAGE_TYPE = "watch-manual-tab";
+const PRIMARY_MOUSE_BUTTON = 0;
+const MIDDLE_MOUSE_BUTTON = 1;
+const EMPTY_TAB_URL = "about:blank";
 const ENTRY_KINDS = {
   [PROGRESS_ELEMENT_ID]: { singularName: "row", pluralName: "rows", countEntries: countTableBodyRows },
   [LOG_ELEMENT_ID]: { singularName: "line", pluralName: "lines", countEntries: countLogLines },
@@ -173,6 +177,7 @@ function initStatusView() {
   for (const scrollAreaId of Object.keys(ENTRY_KINDS)) {
     watchScrolling(findScrollArea(scrollAreaId));
   }
+  watchLinkClicks(findScrollArea(PROGRESS_ELEMENT_ID));
   browser.runtime.onMessage.addListener(handleStatusViewMessage);
   return requestCurrentProgress();
 }
@@ -186,6 +191,48 @@ function watchScrolling(scrollArea) {
 function jumpToBottom(scrollArea) {
   scrollToBottom(scrollArea);
   refreshIndicators(scrollArea);
+}
+
+// the table is replaced on every update, so the clicks are watched on the area around it
+function watchLinkClicks(progressArea) {
+  progressArea.addEventListener("click", openClickedLinkInWatchedTab);
+  progressArea.addEventListener("auxclick", openClickedLinkInWatchedTab);
+}
+
+// the background can only watch a tab whose id it knows, so the status tab opens the link itself
+function openClickedLinkInWatchedTab(clickEvent) {
+  const clickedLink = clickEvent.target.closest("a");
+  if (clickedLink !== null && isOpeningClick(clickEvent)) {
+    clickEvent.preventDefault();
+    return openWatchedTab(clickedLink, isBackgroundClick(clickEvent));
+  }
+}
+
+function isOpeningClick(clickEvent) {
+  return clickEvent.button === PRIMARY_MOUSE_BUTTON || clickEvent.button === MIDDLE_MOUSE_BUTTON;
+}
+
+// a middle click or a Ctrl+click opens a link in the background, as the browser would
+function isBackgroundClick(clickEvent) {
+  return clickEvent.button === MIDDLE_MOUSE_BUTTON || clickEvent.ctrlKey || clickEvent.metaKey;
+}
+
+// the tab starts empty, so the background watches it before the clicked page can send a PDF
+async function openWatchedTab(clickedLink, opensInBackground) {
+  const watchedTab = await browser.tabs.create({ url: EMPTY_TAB_URL, active: !opensInBackground });
+  await browser.runtime.sendMessage(createWatchMessage(watchedTab.id, clickedLink));
+  return browser.tabs.update(watchedTab.id, { url: clickedLink.href });
+}
+
+function createWatchMessage(tabId, clickedLink) {
+  const tableRow = clickedLink.closest("tr");
+  return {
+    type: WATCH_MANUAL_TAB_MESSAGE_TYPE,
+    tabId,
+    doi: tableRow.dataset.doi,
+    pageNumber: tableRow.dataset.pageNumber,
+    clickedUrl: clickedLink.href,
+  };
 }
 
 // a reopened status tab shows the current table without waiting for the next update;
@@ -206,7 +253,7 @@ function showReceivedProgressTable(progressResponse) {
 if (typeof module !== "undefined") {
   module.exports = {
     STATUS_VIEW_PAGE, PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID, COUNT_ID_SUFFIX, NEW_ENTRIES_ID_SUFFIX, SCROLLED_CLASS,
-    SCROLL_BOTTOM_TOLERANCE_PX,
+    SCROLL_BOTTOM_TOLERANCE_PX, WATCH_MANUAL_TAB_MESSAGE_TYPE, EMPTY_TAB_URL,
     openOrFocusStatusTab, handleStatusViewMessage, initStatusView,
   };
 }

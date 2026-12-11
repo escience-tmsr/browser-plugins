@@ -18,10 +18,12 @@ const MAIN_FRAME_REQUEST_TYPE = "main_frame";
 const COMPLETE_DOWNLOAD_STATE = "complete";
 const FINISHED_DOWNLOAD_STATES = new Set([COMPLETE_DOWNLOAD_STATE, "interrupted"]);
 const ACCESS_DENIED_STATUS_CODES = new Set([401, 403]);
-const EMPTY_PAGE_URL = "about:blank";
 const WEB_ADDRESS_PATTERN = /^https?:/;
+const MANUAL_TABS_STORAGE_KEY = "manualTabs";
+const MANUAL_PAGE_LABEL_SUFFIX = " (by hand)";
 
 // global variables captureSession, downloadLog, jobPageCounter and pageLoadTimeoutId are declared in background-listeners.js
+// EMPTY_TAB_URL is defined in src/status-view.js, loaded via manifest.json
 // browser, clearTimeout, setTimeout, Blob and URL are provided by the environment
 // calls to functions preceded by self involve functions defined in other files
 
@@ -94,7 +96,7 @@ function readErrorMessage(error) {
 
 // the robots.txt check recognises the job's tab only after the job has been stored, so the tab starts empty
 function openDoiPageInBackgroundTab(normalizedDoi, doiUrl) {
-  return browser.tabs.create({ url: EMPTY_PAGE_URL, active: false })
+  return browser.tabs.create({ url: EMPTY_TAB_URL, active: false })
     .then((createdTab) => startJobInTab(normalizedDoi, doiUrl, createdTab))
     .catch((error) => {
       self.reportStatus(`Could not start job: ${readErrorMessage(error)}`, true);
@@ -404,7 +406,6 @@ function readInterruptReason(downloadDelta, downloadItem) {
   return downloadDelta.error?.current || downloadItem.error || "unknown reason";
 }
 
-// saveLog is an entry point function
 // checkPageRequest is an entry point function
 async function checkPageRequest(requestDetails) {
   const storedJob = await readJobFromStorage();
@@ -477,6 +478,55 @@ function recordPageBlock(doi, blockedUrl, blockReason) {
   recordProgressStage(doi, jobPageCounter + 1, self.STAGE_PUBLISHER_PAGE, createBlockStatus(blockReason), blockedUrl);
 }
 
+// watchManualTab is an entry point function
+async function watchManualTab(tabId, doi, pageNumber, clickedUrl) {
+  const manualTabs = await readManualTabs();
+  manualTabs[tabId] = createManualTab(doi, pageNumber, clickedUrl);
+  await storeManualTabs(manualTabs);
+  self.reportStatus(`Watching tab ${tabId} for a PDF found by hand for ${doi}`);
+}
+
+function readManualTabs() {
+  return browser.storage.local.get(MANUAL_TABS_STORAGE_KEY)
+    .then((storedValues) => storedValues[MANUAL_TABS_STORAGE_KEY] ?? {});
+}
+
+function createManualTab(doi, pageNumber, clickedUrl) {
+  const manualPageLabel = pageNumber + MANUAL_PAGE_LABEL_SUFFIX;
+  return { doi, clickedPageNumber: pageNumber, manualPageLabel, clickedUrl, pdfResponses: [] };
+}
+
+function storeManualTabs(manualTabs) {
+  return browser.storage.local.set({ [MANUAL_TABS_STORAGE_KEY]: manualTabs });
+}
+
+// watchTabOpenedFromManualTab is an entry point function
+// many publishers open their PDF in a new tab, which then belongs to the same table row
+async function watchTabOpenedFromManualTab(createdTab) {
+  const manualTabs = await readManualTabs();
+  const openerManualTab = manualTabs[createdTab.openerTabId];
+  if (openerManualTab !== undefined) {
+    manualTabs[createdTab.id] = { ...openerManualTab, pdfResponses: [] };
+    await storeManualTabs(manualTabs);
+  }
+}
+
+// forgetManualTab is an entry point function
+async function forgetManualTab(closedTabId) {
+  const manualTabs = await readManualTabs();
+  if (closedTabId in manualTabs) {
+    delete manualTabs[closedTabId];
+    await storeManualTabs(manualTabs);
+  }
+}
+
+// forgetAllManualTabs is an entry point function
+// Firefox numbers its tabs anew when it starts, so the stored tab ids no longer apply
+function forgetAllManualTabs() {
+  return storeManualTabs({});
+}
+
+// saveLog is an entry point function
 async function saveLog(downloadLogCsv) {
   await downloadAsFile(new Blob([downloadLogCsv], { type: CSV_CONTENT_TYPE }), { filename: LOG_FILENAME, conflictAction: "uniquify" });
   self.reportStatus("Saved logfile to Downloads directory");
@@ -487,6 +537,7 @@ const exportedBackgroundFunctions = {
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
   recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
   saveLog, sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
+  forgetAllManualTabs, forgetManualTab, watchManualTab, watchTabOpenedFromManualTab,
 };
 
 /* istanbul ignore next */

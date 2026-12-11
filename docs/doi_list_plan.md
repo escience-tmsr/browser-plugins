@@ -30,18 +30,20 @@ Taken by the maintainer on 2026-12-11:
 6. **A pause between DOIs.** The next DOI starts a few seconds (5) after the previous one
    has finished, which is gentler on publishers when several DOIs of a list come from the
    same website.
-7. **A "Stop list" button.** The status tab can stop a running list.
-8. **The tabs of finished DOIs are closed.** Each DOI of a list opens a tab of its own,
-   so a list of 100 DOIs would leave 100 tabs. The tab of a list's DOI is closed when the
-   DOI has finished; the table keeps its links, which open the pages again when needed.
+7. **A "Stop" button.** The status tab can stop a running list, and also a single DOI
+   from the popup, which is processed as a list of one DOI (decided during step 4).
+8. **The tabs of finished DOIs are closed.** Each DOI opens a tab of its own, so a list
+   of 100 DOIs would leave 100 tabs. The tab of a DOI is closed when the DOI has
+   finished, for a single DOI too; the table keeps its links, which open the pages
+   again when needed.
 
 ## 2. What the user sees
 
 1. The status tab gets a "Process DOI list" button next to "Download CSV". It opens a
    file dialog; after a file has been chosen, the extension reads it and starts. While a
-   list is running, a "Stop list" button stops it: the current DOI is finished and no
-   next DOI starts. The log shows `Stopped the list after 5 of 12 DOIs`.
-2. The log shows the start, such as `Processing a list of 12 DOIs (2 duplicates skipped)`,
+   list or a single DOI is running, a "Stop" button stops it: the current DOI is finished
+   and no next DOI starts. The log shows `Stopped after 5 of 12 DOIs`.
+2. The log shows the start, such as `Processing 12 DOIs (skipped: 1 invalid, 2 duplicates)`,
    and for every DOI `DOI 3 of 12: 10.1613/jair.49`.
 3. The table fills up DOI by DOI, as it does for single DOIs. Two DOIs never share a row,
    since the table keys its rows by DOI and page number, so the blocks, links and PDFs
@@ -104,12 +106,11 @@ after its DOI is no longer watched or searched.
   the front and starts the first DOI. For a DOI of the list, `finishJob` closes the DOI's
   tab and starts the next DOI after a pause of 5 seconds (decision 6), or reports the end
   of the list.
-- `stopDoiList()`, for the "Stop list" button, removes the list, so no next DOI starts;
-  the DOI that is being processed is finished with the outcome `list stopped`, and its
-  tab stays open, so the user can see where the list stopped.
-- `startJob` keeps its role for single DOIs. Starting a single DOI from the popup while a
-  list is running stops the list, as starting a DOI stops a running one today; the log
-  says so.
+- `stopDoiList()`, for the "Stop" button, removes the list, so no next DOI starts; the
+  DOI that is being processed is finished with the outcome `stopped`, and its tab stays
+  open, so the user can see where processing stopped.
+- `startJob`, for a single DOI from the popup, checks the DOI as before and processes it
+  as a list of one. Like any new list, it stops a running list; the log says so.
 
 ## 5. Files to change
 
@@ -119,7 +120,7 @@ after its DOI is no longer watched or searched.
 - `default/background-listeners.js`: the `start-doi-list` and `stop-doi-list` messages.
 - `default/src/content.functions.js`: ignore a finished job.
 - `default/status-view.html`, `default/src/status-view.js`: the "Process DOI list"
-  button with a file input, reading the file and sending the list, and the "Stop list"
+  button with a file input, reading the file and sending the list, and the "Stop"
   button.
 - Tests for each of these files.
 - `default/README.md` and `aidecl.yaml`: short updates in each step's PR.
@@ -136,7 +137,7 @@ into the code PRs, as separate commits.
 3. **The list in the background:** the `start-doi-list` and `stop-doi-list` messages,
    `startDoiList` and `stopDoiList`, starting the next DOI from `finishJob` after the
    pause, closing the finished DOI's tab, the log lines, and the status tab's focus.
-4. **The file in the status tab:** the "Process DOI list" and "Stop list" buttons,
+4. **The file in the status tab:** the "Process DOI list" and "Stop" buttons,
    reading and cleaning the lines, and sending the list. Manual Firefox tests with a list that includes a DOI
    blocked by robots.txt (10.1016/j.artint.2021.103535), a DOI with a PDF (10.1613/jair.49),
    an invalid line and a duplicate, while downloading a PDF by hand during the run.

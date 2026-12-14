@@ -161,6 +161,71 @@ describe("renderProgressCsv", () => {
   });
 });
 
+describe("reorganizeProgressTable", () => {
+  function readRowOrder() {
+    const tableRows = new DOMParser().parseFromString(progressTable.renderProgressTableHtml(), "text/html")
+      .querySelectorAll("tbody tr");
+    return [...tableRows].map((tableRow) => `${tableRow.dataset.doi}#${tableRow.dataset.pageNumber}`);
+  }
+
+  function recordPage(doi, pageNumber) {
+    progressTable.recordStage(doi, pageNumber, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+  }
+
+  test("moves each doi's later rows up to its first row, keeping their order", () => {
+    recordPage("10.1/a", FIRST_PAGE_NUMBER);
+    recordPage("10.1/b", FIRST_PAGE_NUMBER);
+    recordPage("10.1/a", SECOND_PAGE_NUMBER);
+    recordPage("10.1/b", SECOND_PAGE_NUMBER);
+    recordPage("10.1/a", "2 (by hand)");
+    progressTable.reorganizeProgressTable();
+    // collectDois / collectDoiRows / replaceRows
+    expect(readRowOrder()).toEqual(["10.1/a#1", "10.1/a#2", "10.1/a#2 (by hand)", "10.1/b#1", "10.1/b#2"]);
+  });
+
+  test("moves the dois without a saved PDF below those with one, keeping their order", () => {
+    recordPage("10.1/a", FIRST_PAGE_NUMBER);
+    recordPage("10.1/b", FIRST_PAGE_NUMBER);
+    recordPage("10.1/c", FIRST_PAGE_NUMBER);
+    recordPage("10.1/d", FIRST_PAGE_NUMBER);
+    progressTable.recordSavedPdfPath("10.1/b", FIRST_PAGE_NUMBER, "/home/user/Downloads/b.pdf");
+    progressTable.recordSavedPdfPath("10.1/d", FIRST_PAGE_NUMBER, "/home/user/Downloads/d.pdf");
+    progressTable.reorganizeProgressTable();
+    // hasSavedPdf
+    expect(readRowOrder()).toEqual(["10.1/b#1", "10.1/d#1", "10.1/a#1", "10.1/c#1"]);
+  });
+
+  test("counts a PDF saved in a later row for the whole doi", () => {
+    recordPage("10.1/a", FIRST_PAGE_NUMBER);
+    recordPage("10.1/b", FIRST_PAGE_NUMBER);
+    progressTable.recordSavedPdfPath("10.1/b", "1 (by hand)", "/home/user/Downloads/b.pdf");
+    progressTable.reorganizeProgressTable();
+    // hasSavedPdf
+    expect(readRowOrder()).toEqual(["10.1/b#1", "10.1/b#1 (by hand)", "10.1/a#1"]);
+  });
+
+  test("keeps the cells of the moved rows", () => {
+    recordPage("10.1/a", FIRST_PAGE_NUMBER);
+    recordPage("10.1/b", FIRST_PAGE_NUMBER);
+    progressTable.recordSavedPdfPath("10.1/b", FIRST_PAGE_NUMBER, "/home/user/Downloads/b.pdf");
+    progressTable.reorganizeProgressTable();
+    expect(progressTable.readStageCells("10.1/b", FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE))
+      .toEqual({ stageStatus: STATUS_SUCCESS, stageResult: PAGE_URL });
+    // renderProgressCsv / collectSavedPdfPaths
+    expect(progressTable.renderProgressCsv()).toContain('"10.1/b","/home/user/Downloads/b.pdf"');
+  });
+
+  test("adds rows recorded later at the end, until the table is reorganized again", () => {
+    recordPage("10.1/a", FIRST_PAGE_NUMBER);
+    recordPage("10.1/b", FIRST_PAGE_NUMBER);
+    progressTable.recordSavedPdfPath("10.1/b", FIRST_PAGE_NUMBER, "/home/user/Downloads/b.pdf");
+    progressTable.reorganizeProgressTable();
+    recordPage("10.1/b", SECOND_PAGE_NUMBER);
+    // findOrCreateRow
+    expect(readRowOrder()).toEqual(["10.1/b#1", "10.1/a#1", "10.1/b#2"]);
+  });
+});
+
 describe("renderProgressTableHtml", () => {
   test("renders a table with a header row and no data rows when empty", () => {
     const tableHtml = progressTable.renderProgressTableHtml();

@@ -200,8 +200,8 @@ function skipSavedDoi(doi, savedPdf) {
   const rowNumber = self.findLastPageNumber(doi) + 1;
   self.reportStatus(`Skipped ${doi}: ${ALREADY_SAVED_REASON} as ${readDownloadFolder()}/${savedFileName}`);
   const skippedStatus = `${self.STATUS_SKIPPED}: ${ALREADY_SAVED_REASON}`;
-  recordProgressStage(doi, rowNumber, self.STAGE_PDF_DOWNLOAD, skippedStatus, savedFileName);
   self.recordSavedPdfPath(doi, rowNumber, savedPdf.filename);
+  recordProgressStage(doi, rowNumber, self.STAGE_PDF_DOWNLOAD, skippedStatus, savedFileName);
   requestDoiMetadata(doi);
   startNextListDoi(SKIPPED_DOI_PAUSE_MS);
 }
@@ -666,11 +666,12 @@ function recordManualDownloadOutcome(manualTab, downloadDelta, downloadItem) {
   }
 }
 
+// the saved PDF is recorded before the row, whose progress update colors the DOI's cells green
 function recordCompletedManualDownload(manualRow, downloadItem) {
   const fileName = readFileBasename(downloadItem.filename);
   self.reportStatus(`📥 PDF downloaded by hand for ${manualRow.doi}: ${fileName}`);
-  recordDownload(manualRow, `${self.STATUS_SUCCESS}: downloaded by hand`, fileName);
   self.recordSavedPdfPath(manualRow.doi, manualRow.pageNumber, downloadItem.filename);
+  recordDownload(manualRow, `${self.STATUS_SUCCESS}: downloaded by hand`, fileName);
 }
 
 function isCaptureDownload(activeSession, downloadItem) {
@@ -688,8 +689,8 @@ function recordDownloadOutcome(finishedSession, downloadDelta, downloadItem) {
 
 function recordCompletedDownload(finishedSession, downloadItem) {
   self.reportStatus(`✅ Saved PDF to ${downloadItem.filename}`);
-  recordDownload(finishedSession, self.STATUS_SUCCESS, readFileBasename(downloadItem.filename));
   self.recordSavedPdfPath(finishedSession.doi, finishedSession.pageNumber, downloadItem.filename);
+  recordDownload(finishedSession, self.STATUS_SUCCESS, readFileBasename(downloadItem.filename));
 }
 
 function readFileBasename(filePath) {

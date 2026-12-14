@@ -1,7 +1,7 @@
 const { STATUS_SUCCESS, STATUS_NOT_FOUND } = require("../src/progress-table");
 const {
   STATUS_VIEW_PAGE, PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID, COUNT_ID_SUFFIX, NEW_ENTRIES_ID_SUFFIX, SCROLLED_CLASS,
-  SCROLL_BOTTOM_TOLERANCE_PX, CSV_BUTTON_ID, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID, STOP_DOI_LIST_BUTTON_ID,
+  SCROLL_BOTTOM_TOLERANCE_PX, CSV_BUTTON_ID, REORGANIZE_BUTTON_ID, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID, STOP_DOI_LIST_BUTTON_ID,
   DOWNLOAD_FOLDER_INPUT_ID, DOI_INPUT_ID, PROCESS_DOI_BUTTON_ID, MISSING_DOI_TEXT,
 } = require("../src/status-view");
 
@@ -36,6 +36,7 @@ function createPaneHtml(scrollAreaId) {
 
 function setUpStatusPage() {
   document.body.innerHTML = `<button id="${CSV_BUTTON_ID}"></button><button id="${DOI_LIST_BUTTON_ID}"></button>` +
+    `<button id="${REORGANIZE_BUTTON_ID}"></button>` +
     `<button id="${STOP_DOI_LIST_BUTTON_ID}"></button><input type="file" id="${DOI_LIST_FILE_INPUT_ID}" hidden>` +
     `<input type="text" id="${DOWNLOAD_FOLDER_INPUT_ID}">` +
     `<input type="text" id="${DOI_INPUT_ID}"><button id="${PROCESS_DOI_BUTTON_ID}"></button>` +
@@ -431,6 +432,37 @@ describe("saving the progress table as CSV", () => {
     await waitForCsvRequest();
     // requestProgressCsvSave / appendLogLine
     expect(findLogArea().textContent).toBe("Could not save the progress table as CSV.");
+  });
+});
+
+describe("reorganizing the progress table", () => {
+  beforeEach(async () => {
+    setUpStatusPage();
+    await statusView.initStatusView();
+    browser.runtime.sendMessage.mockClear();
+  });
+
+  function waitForReorganizeRequest() {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  test("shows the reorganized table that the background sends back", async () => {
+    // requestProgressReorganization
+    browser.runtime.sendMessage.mockResolvedValue({ html: "<table><tbody><tr><td>10.1/b</td></tr></tbody></table>" });
+    document.getElementById(REORGANIZE_BUTTON_ID).click();
+    await waitForReorganizeRequest();
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "reorganize-progress-table" });
+    // requestProgressReorganization / showReceivedProgressTable / replaceProgressTable
+    expect(findProgressArea().textContent).toBe("10.1/b");
+  });
+
+  test("reports in the log when the table cannot be reorganized", async () => {
+    // requestProgressReorganization
+    browser.runtime.sendMessage.mockRejectedValue(new Error("no receiver"));
+    document.getElementById(REORGANIZE_BUTTON_ID).click();
+    await waitForReorganizeRequest();
+    // requestProgressReorganization / appendLogLine
+    expect(findLogArea().textContent).toBe("Could not reorganize the progress table.");
   });
 });
 

@@ -199,6 +199,31 @@ function renderCsvLine(csvFields) {
   return csvFields.map((csvField) => `"${csvField.replaceAll('"', '""')}"`).join(",");
 }
 
+// each DOI's rows move up to its first row, and the DOIs without a saved PDF move to the end, both keeping their order
+function reorganizeProgressTable() {
+  const doiRowBlocks = collectDois().map(collectDoiRows);
+  const blocksWithPdf = doiRowBlocks.filter(hasSavedPdf);
+  const blocksWithoutPdf = doiRowBlocks.filter((doiRows) => !hasSavedPdf(doiRows));
+  replaceRows([...blocksWithPdf, ...blocksWithoutPdf].flat());
+}
+
+function collectDoiRows(doi) {
+  return [...progressTableRows.values()].filter((row) => row.doi === doi);
+}
+
+// a DOI skipped because its PDF was saved before has a saved PDF too
+function hasSavedPdf(doiRows) {
+  return doiRows.some((row) => row.savedPdfPath !== null);
+}
+
+// the table shows its rows in the order they were added
+function replaceRows(orderedRows) {
+  progressTableRows.clear();
+  for (const row of orderedRows) {
+    progressTableRows.set(createRowKey(row.doi, row.pageNumber), row);
+  }
+}
+
 const exported = {
   STATUS_SUCCESS,
   STATUS_NOT_FOUND,
@@ -213,6 +238,7 @@ const exported = {
   readStageCells,
   recordSavedPdfPath,
   recordStage,
+  reorganizeProgressTable,
   renderProgressCsv,
   renderProgressTableHtml,
 };

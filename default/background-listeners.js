@@ -3,7 +3,8 @@ const RECORD_PROGRESS_MESSAGE_TYPE = "record-progress";
 const TAB_ID_REQUEST_MESSAGE_TYPE = "what-is-my-tabid";
 // STATUS_MESSAGE_TYPE defined in src/status-report.js, and WATCH_MANUAL_TAB_MESSAGE_TYPE,
 // SAVE_PROGRESS_CSV_MESSAGE_TYPE, START_JOB_MESSAGE_TYPE, START_DOI_LIST_MESSAGE_TYPE, STOP_DOI_LIST_MESSAGE_TYPE,
-// GET_DOWNLOAD_FOLDER_MESSAGE_TYPE and SET_DOWNLOAD_FOLDER_MESSAGE_TYPE in src/status-view.js, all loaded via manifest.json
+// GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, SET_DOWNLOAD_FOLDER_MESSAGE_TYPE and REORGANIZE_PROGRESS_MESSAGE_TYPE
+// in src/status-view.js, all loaded via manifest.json
 const UNREPORTED_MESSAGE_TYPES = new Set([
   STATUS_MESSAGE_TYPE, GET_PROGRESS_MESSAGE_TYPE, RECORD_PROGRESS_MESSAGE_TYPE, TAB_ID_REQUEST_MESSAGE_TYPE,
   GET_DOWNLOAD_FOLDER_MESSAGE_TYPE,
@@ -24,6 +25,7 @@ const MESSAGE_HANDLERS = new Map([
   [STOP_DOI_LIST_MESSAGE_TYPE, handleStopDoiListMessage],
   [GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, handleGetDownloadFolderMessage],
   [SET_DOWNLOAD_FOLDER_MESSAGE_TYPE, handleSetDownloadFolderMessage],
+  [REORGANIZE_PROGRESS_MESSAGE_TYPE, handleReorganizeProgressMessage],
 ]);
 
 const PAGE_REQUESTS_FILTER = { urls: ["<all_urls>"], types: ["main_frame"] };
@@ -156,6 +158,12 @@ function handleStartDoiListMessage(message) {
 
 function handleStopDoiListMessage() {
   return self.stopDoiList();
+}
+
+// only the status tab asks, so the reorganized table goes back with the answer
+function handleReorganizeProgressMessage() {
+  self.reorganizeProgressTable();
+  return handleGetProgressMessage();
 }
 
 function handleSaveProgressCsvMessage() {

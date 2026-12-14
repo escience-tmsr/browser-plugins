@@ -13,7 +13,7 @@ TMSR DOI Downloader currently works only with the Firefox web browser. We are wo
 These steps assume that Firefox is installed on your computer
 
 1. Download the zip file with the latest release of the software: 
-   https://github.com/escience-tmsr/browser-plugins/releases/download/v4.1/tmsr-doi-downloader-4.1.zip
+   https://github.com/escience-tmsr/browser-plugins/releases/download/v4.2/tmsr-doi-downloader-4.2.zip
 2. In Firefox, enter `about:debugging` in the address bar
 3. Click on "This Firefox" in the top left
 4. Click on "Load Temporary Add-on..." on the right

@@ -252,14 +252,34 @@ describe("scroll indicators", () => {
     statusView.handleStatusViewMessage({ type: "progress-update", html: TWO_ROWS_HTML });
     sendLogLines(LOG_TEXTS);
     // replaceProgressTable or appendLogLine / updateAndFollowBottom / refreshIndicators / setHeadingText
-    expect(readCountText(PROGRESS_ELEMENT_ID)).toBe("(2 rows)");
+    expect(readCountText(PROGRESS_ELEMENT_ID)).toBe("(2 rows, 2 DOIs, 1 with PDF)");
     expect(readCountText(LOG_ELEMENT_ID)).toBe(`(${LOG_TEXTS.length} lines)`);
+  });
+
+  test("the progress heading counts each DOI once, and each DOI with a saved PDF once", () => {
+    // the rows of 10.1/a, one with a PDF saved automatically and one with a PDF downloaded by hand,
+    // and the row of 10.1/b, without a PDF
+    const doiRowsHtml = ["10.1/a", "10.1/a", "10.1/b"].map((doi) => {
+      const doiCellClass = doi === "10.1/a" ? ` class="${SUCCESS_CLASS}"` : "";
+      return `<tr><td${doiCellClass}>${doi}</td><td>1</td></tr>`;
+    }).join("");
+    statusView.handleStatusViewMessage({ type: "progress-update", html: `<table><tbody>${doiRowsHtml}</tbody></table>` });
+    // replaceProgressTable / updateAndFollowBottom / refreshIndicators / setHeadingText / listDoiCounts
+    expect(readCountText(PROGRESS_ELEMENT_ID)).toBe("(3 rows, 2 DOIs, 1 with PDF)");
+  });
+
+  test("an empty table counts no DOIs", () => {
+    // initStatusView / watchScrolling / refreshIndicators / setHeadingText / listDoiCounts / formatDoiCount
+    expect(readCountText(PROGRESS_ELEMENT_ID)).toBe("(0 rows, 0 DOIs, 0 with PDF)");
   });
 
   test("a count of one uses the singular", () => {
     statusView.handleStatusViewMessage({ type: "status", text: LOG_TEXT });
     // appendLogLine / updateAndFollowBottom / refreshIndicators / setHeadingText / formatEntriesLabel / chooseEntryName
     expect(readCountText(LOG_ELEMENT_ID)).toBe("(1 line)");
+    statusView.handleStatusViewMessage({ type: "progress-update", html: TABLE_HTML });
+    // replaceProgressTable / updateAndFollowBottom / refreshIndicators / setHeadingText / listDoiCounts / formatDoiCount
+    expect(readCountText(PROGRESS_ELEMENT_ID)).toBe("(1 row, 1 DOI, 1 with PDF)");
   });
 
   test("the shadow shows while the content is scrolled down", () => {

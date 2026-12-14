@@ -460,6 +460,29 @@ describe("reorganizing the progress table", () => {
     expect(findProgressArea().textContent).toBe("10.1/b");
   });
 
+  test("hides the button with the number of new rows, which are no longer at the bottom", async () => {
+    setScrollPosition(findProgressArea(), TOP_POSITION);
+    statusView.handleStatusViewMessage({ type: "progress-update", html: TWO_ROWS_HTML });
+    // requestProgressReorganization
+    browser.runtime.sendMessage.mockResolvedValue({ html: TWO_ROWS_HTML });
+    document.getElementById(REORGANIZE_BUTTON_ID).click();
+    await waitForReorganizeRequest();
+    // requestProgressReorganization / showReorganizedProgressTable / forgetUnseenEntries / updateNewEntriesButton
+    expect(document.getElementById(PROGRESS_ELEMENT_ID + NEW_ENTRIES_ID_SUFFIX).hidden).toBe(true);
+  });
+
+  test("counts rows added after the reorganization as new again", async () => {
+    setScrollPosition(findProgressArea(), TOP_POSITION);
+    statusView.handleStatusViewMessage({ type: "progress-update", html: TABLE_HTML });
+    // requestProgressReorganization
+    browser.runtime.sendMessage.mockResolvedValue({ html: TABLE_HTML });
+    document.getElementById(REORGANIZE_BUTTON_ID).click();
+    await waitForReorganizeRequest();
+    statusView.handleStatusViewMessage({ type: "progress-update", html: TWO_ROWS_HTML });
+    // replaceProgressTable / updateAndFollowBottom / refreshIndicators / updateNewEntriesButton
+    expect(document.getElementById(PROGRESS_ELEMENT_ID + NEW_ENTRIES_ID_SUFFIX).textContent).toBe("▼ 1 new row");
+  });
+
   test("reports in the log when the table cannot be reorganized", async () => {
     // requestProgressReorganization
     browser.runtime.sendMessage.mockRejectedValue(new Error("no receiver"));

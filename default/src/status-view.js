@@ -274,8 +274,19 @@ function requestProgressCsvSave() {
 
 function requestProgressReorganization() {
   return browser.runtime.sendMessage({ type: REORGANIZE_PROGRESS_MESSAGE_TYPE })
-    .then(showReceivedProgressTable)
+    .then(showReorganizedProgressTable)
     .catch(() => appendLogLine("Could not reorganize the progress table."));
+}
+
+// the unseen rows have moved up among the other rows, so the button would no longer point at them
+function showReorganizedProgressTable(progressResponse) {
+  showReceivedProgressTable(progressResponse);
+  forgetUnseenEntries(findScrollArea(PROGRESS_ELEMENT_ID));
+}
+
+function forgetUnseenEntries(scrollArea) {
+  markEntriesAsSeen(scrollArea);
+  updateNewEntriesButton(scrollArea);
 }
 
 function watchDoiField(doiInput) {

@@ -56,12 +56,6 @@
       <button type="button" id="doi-list"
               title="Process the DOIs of a text file with one DOI per line">Process DOI list</button>
       <button type="button" id="stop-doi-list" title="Stop processing the DOIs">Stop</button>
-      <label>Folder in Downloads:
-        <input type="text" id="download-folder" size="24"
-               title="Where the PDFs and the CSV are saved; empty for a new folder for this session">
-      </label>
-      <button type="button" id="progress-csv"
-              title="The DOIs and the full paths of their saved PDFs, as a CSV file">Download Progress CSV</button>
       <button type="button" id="reorganize-progress"
               title="Put each DOI's rows together, with the DOIs without a saved PDF at the bottom">Reorganize table</button>
       <!-- Firefox would otherwise restore the previous choice on a reload, while both parts are shown -->
@@ -72,6 +66,12 @@
           <option value="log">Log only</option>
         </select>
       </label>
+      <label>Folder in Downloads:
+        <input type="text" id="download-folder" size="24"
+               title="Where the PDFs and the CSV are saved; empty for a new folder for this session">
+      </label>
+      <button type="button" id="progress-csv"
+              title="The DOIs and the full paths of their saved PDFs, as a CSV file">Download Progress CSV</button>
       <input type="file" id="doi-list-file" accept=".txt,text/plain" hidden>
     </div>
 

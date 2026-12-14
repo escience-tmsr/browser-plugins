@@ -821,6 +821,8 @@ async function watchManualTab(tabId, doi, pageNumber, clickedUrl) {
   manualTabs[tabId] = createManualTab(doi, pageNumber, clickedUrl);
   await storeManualTabs(manualTabs);
   self.reportStatus(`Watching tab ${tabId} for a PDF found by hand for ${doi}`);
+  self.recordClickedLink(clickedUrl);
+  sendProgressUpdate();
 }
 
 function readManualTabs() {

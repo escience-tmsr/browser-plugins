@@ -36,9 +36,11 @@ const LINKABLE_ADDRESS_PATTERN = /^https?:\/\//i;
 // new columns go at the end, so files and scripts that use the first two keep working
 const CSV_COLUMN_NAMES = ["doi", "pdf path", "title", "authors", "year"];
 const METADATA_FIELD_NAMES = ["title", "authors", "year"];
+const CLICKED_LINK_MARK = "✓ ";
 
 const progressTableRows = new Map();
 const doiMetadataEntries = new Map();
+const clickedLinkAddresses = new Set();
 
 function recordStage(doi, pageNumber, stageName, stageStatus, stageResult) {
   if (STAGE_NAMES.includes(stageName)) {
@@ -56,6 +58,11 @@ function recordSavedPdfPath(doi, pageNumber, savedPdfPath) {
 
 function recordDoiMetadata(doi, doiMetadata) {
   doiMetadataEntries.set(doi, doiMetadata);
+}
+
+// every link to the address gets a mark, also in the DOI's other rows
+function recordClickedLink(linkAddress) {
+  clickedLinkAddresses.add(normalizeAddress(linkAddress));
 }
 
 // a row of PDFs found by hand, such as "2 (by hand)", counts with the number its label starts with
@@ -178,10 +185,19 @@ function renderClassAttribute(cssClass) {
 // only web addresses become links, so no other kind of address, such as javascript:, can run
 function renderResult(resultText) {
   if (LINKABLE_ADDRESS_PATTERN.test(resultText)) {
-    return renderLink(resultText);
+    return renderClickedLinkMark(resultText) + renderLink(resultText);
   } else {
     return escapeHtml(resultText);
   }
+}
+
+function renderClickedLinkMark(webAddress) {
+  return clickedLinkAddresses.has(normalizeAddress(webAddress)) ? CLICKED_LINK_MARK : "";
+}
+
+// the status tab sends the address as the browser reads it from the link, which can add details such as a slash
+function normalizeAddress(webAddress) {
+  return URL.canParse(webAddress) ? new URL(webAddress).href : webAddress;
 }
 
 // a new tab keeps the status tab in place, and noopener keeps the opened page out of the status tab
@@ -266,6 +282,7 @@ const exported = {
   STAGE_PDF_CAPTURE,
   STAGE_PDF_DOWNLOAD,
   findLastPageNumber,
+  recordClickedLink,
   recordDoiMetadata,
   readStageCells,
   recordSavedPdfPath,

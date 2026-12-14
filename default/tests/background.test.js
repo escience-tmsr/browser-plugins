@@ -46,6 +46,7 @@ function mockOtherBackgroundScripts() {
     findLastPageNumber: jest.fn().mockReturnValue(1),
     // startOrSkipDoi / requestDoiMetadata
     fetchDoiMetadata: jest.fn().mockResolvedValue({ doiMetadata: PAPER_METADATA, failureReason: null }),
+    recordClickedLink: jest.fn(),
     recordDoiMetadata: jest.fn(),
     recordSavedPdfPath: jest.fn(),
     recordStage: jest.fn(),
@@ -1744,6 +1745,14 @@ describe("watching tabs opened from the table", () => {
       // storeManualTabs
       expect(readStoredManualTabs()).toEqual({ [TAB_ID]: createManualTab() });
       expect(self.reportStatus).toHaveBeenCalledWith(`Watching tab ${TAB_ID} for a PDF found by hand for ${DOI}`);
+    });
+
+    test("marks the clicked link in the progress table", async () => {
+      mockStoredManualTabs(undefined);
+      await watchManualTab(TAB_ID, DOI, "1", CLICKED_URL);
+      expect(self.recordClickedLink).toHaveBeenCalledWith(CLICKED_URL);
+      // sendProgressUpdate
+      expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "progress-update", html: PROGRESS_TABLE_HTML });
     });
 
     test("numbers the row of PDFs found by hand after the DOI's last row", async () => {

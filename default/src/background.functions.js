@@ -120,6 +120,7 @@ function finishJob(doi, outcome) {
     runningJobDoi = null;
     stopJobTimeLimit();
     self.reportStatus(`DOI finished: ${outcome}`);
+    requestDoiMetadata(doi);
     return markJobFinished().then(continueDoiList);
   } else {
     return Promise.resolve();
@@ -201,7 +202,23 @@ function skipSavedDoi(doi, savedPdf) {
   const skippedStatus = `${self.STATUS_SKIPPED}: ${ALREADY_SAVED_REASON}`;
   recordProgressStage(doi, rowNumber, self.STAGE_PDF_DOWNLOAD, skippedStatus, savedFileName);
   self.recordSavedPdfPath(doi, rowNumber, savedPdf.filename);
+  requestDoiMetadata(doi);
   startNextListDoi(SKIPPED_DOI_PAUSE_MS);
+}
+
+// asked when a DOI has finished: Firefox holds back a robots.txt request for which both the DOI's page and
+// the metadata request to the same address are waiting; the next DOI does not wait for the metadata
+function requestDoiMetadata(doi) {
+  return self.fetchDoiMetadata(DOI_RESOLVER_URL + doi).then((metadataResult) => recordMetadataResult(doi, metadataResult));
+}
+
+function recordMetadataResult(doi, metadataResult) {
+  if (metadataResult.failureReason === null) {
+    self.recordDoiMetadata(doi, metadataResult.doiMetadata);
+    sendProgressUpdate();
+  } else {
+    self.reportStatus(`No metadata for ${doi}: ${metadataResult.failureReason}`, true);
+  }
 }
 
 function countDois(doiCount) {
@@ -771,6 +788,32 @@ function recordPageBlock(doi, blockedUrl, blockReason) {
   finishJob(doi, blockReason);
 }
 
+// checkBackgroundRequest is an entry point function
+// a redirect is a request of its own, so each address on the way is checked;
+// checkRobotsAccess lets robots.txt files themselves through
+async function checkBackgroundRequest(requestDetails) {
+  if (isOwnBackgroundRequest(requestDetails)) {
+    return checkBackgroundRequestAccess(requestDetails.url);
+  } else {
+    return {};
+  }
+}
+
+// the listener only receives requests without a tab, which other extensions and Firefox itself make too
+function isOwnBackgroundRequest(requestDetails) {
+  return (requestDetails.originUrl ?? "").startsWith(browser.runtime.getURL(""));
+}
+
+async function checkBackgroundRequestAccess(requestUrl) {
+  const accessDecision = await self.checkRobotsAccess(requestUrl);
+  if (accessDecision.accessAllowed) {
+    return {};
+  } else {
+    self.reportStatus(`🚫 Not fetching ${requestUrl}: ${accessDecision.blockReason}`, true);
+    return { cancel: true };
+  }
+}
+
 // watchManualTab is an entry point function
 async function watchManualTab(tabId, doi, pageNumber, clickedUrl) {
   const manualTabs = await readManualTabs();
@@ -968,7 +1011,7 @@ function isValidFolderNamePart(folderNamePart) {
 }
 
 const exportedBackgroundFunctions = {
-  armCapture, armCaptureAndNavigate, armCaptureOnly, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
+  armCapture, armCaptureAndNavigate, armCaptureOnly, checkBackgroundRequest, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
   recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
   sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,

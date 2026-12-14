@@ -45,6 +45,7 @@ function mockBackgroundEnvironment() {
     armCaptureAndNavigate: jest.fn().mockResolvedValue(undefined),
     armCaptureOnly: jest.fn().mockResolvedValue(true),
     checkPageRequest: jest.fn().mockResolvedValue({}),
+    checkBackgroundRequest: jest.fn().mockResolvedValue({}),
     finishJob: jest.fn().mockResolvedValue(undefined),
     stopJobTimeLimit: jest.fn(),
     changeAttachmentToInline: jest.fn().mockReturnValue([{ name: "Content-Disposition", value: "inline" }]),
@@ -97,6 +98,8 @@ describe("registerBackgroundListeners", () => {
       .toHaveBeenCalledWith(handleResponseHeaders, ALL_RESPONSES_FILTER, RESPONSE_LISTENER_OPTIONS);
     expect(browser.webRequest.onBeforeRequest.addListener)
       .toHaveBeenCalledWith(self.checkPageRequest, PAGE_REQUESTS_FILTER, REQUEST_LISTENER_OPTIONS);
+    expect(browser.webRequest.onBeforeRequest.addListener)
+      .toHaveBeenCalledWith(self.checkBackgroundRequest, { urls: ["<all_urls>"], tabId: -1 }, REQUEST_LISTENER_OPTIONS);
     expect(browser.downloads.onChanged.addListener).toHaveBeenCalledWith(self.processDownloadChange);
     expect(browser.tabs.onCreated.addListener).toHaveBeenCalledWith(self.watchTabOpenedFromManualTab);
     expect(browser.tabs.onRemoved.addListener).toHaveBeenCalledWith(self.forgetManualTab);

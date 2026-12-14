@@ -29,6 +29,8 @@ const MESSAGE_HANDLERS = new Map([
 ]);
 
 const PAGE_REQUESTS_FILTER = { urls: ["<all_urls>"], types: ["main_frame"] };
+// the background script's own requests belong to no tab
+const BACKGROUND_REQUESTS_FILTER = { urls: ["<all_urls>"], tabId: -1 };
 const REQUEST_LISTENER_OPTIONS = ["blocking"];
 const ALL_RESPONSES_FILTER = { urls: ["<all_urls>"] };
 const RESPONSE_LISTENER_OPTIONS = ["blocking", "responseHeaders"];
@@ -50,6 +52,8 @@ function registerBackgroundListeners() {
   browser.webRequest.onHeadersReceived.addListener(handleResponseHeaders, ALL_RESPONSES_FILTER, RESPONSE_LISTENER_OPTIONS);
   // function calls preceded by self involve functions defined elsewhere
   browser.webRequest.onBeforeRequest.addListener(self.checkPageRequest, PAGE_REQUESTS_FILTER, REQUEST_LISTENER_OPTIONS);
+  browser.webRequest.onBeforeRequest.addListener(self.checkBackgroundRequest, BACKGROUND_REQUESTS_FILTER,
+                                                 REQUEST_LISTENER_OPTIONS);
   browser.webRequest.onHeadersReceived.addListener(self.noticeManualTabResponse, PAGE_RESPONSES_FILTER,
                                                    RESPONSE_LISTENER_OPTIONS);
   browser.downloads.onChanged.addListener(self.processDownloadChange);

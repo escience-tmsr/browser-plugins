@@ -252,14 +252,34 @@ describe("scroll indicators", () => {
     statusView.handleStatusViewMessage({ type: "progress-update", html: TWO_ROWS_HTML });
     sendLogLines(LOG_TEXTS);
     // replaceProgressTable or appendLogLine / updateAndFollowBottom / refreshIndicators / setHeadingText
-    expect(readCountText(PROGRESS_ELEMENT_ID)).toBe("(2 rows)");
+    expect(readCountText(PROGRESS_ELEMENT_ID)).toBe("(2 rows, 2 DOIs, 1 with PDF)");
     expect(readCountText(LOG_ELEMENT_ID)).toBe(`(${LOG_TEXTS.length} lines)`);
+  });
+
+  test("the progress heading counts each DOI once, and each DOI with a saved PDF once", () => {
+    // the rows of 10.1/a, one with a PDF saved automatically and one with a PDF downloaded by hand,
+    // and the row of 10.1/b, without a PDF
+    const doiRowsHtml = ["10.1/a", "10.1/a", "10.1/b"].map((doi) => {
+      const doiCellClass = doi === "10.1/a" ? ` class="${SUCCESS_CLASS}"` : "";
+      return `<tr><td${doiCellClass}>${doi}</td><td>1</td></tr>`;
+    }).join("");
+    statusView.handleStatusViewMessage({ type: "progress-update", html: `<table><tbody>${doiRowsHtml}</tbody></table>` });
+    // replaceProgressTable / updateAndFollowBottom / refreshIndicators / setHeadingText / listDoiCounts
+    expect(readCountText(PROGRESS_ELEMENT_ID)).toBe("(3 rows, 2 DOIs, 1 with PDF)");
+  });
+
+  test("an empty table counts no DOIs", () => {
+    // initStatusView / watchScrolling / refreshIndicators / setHeadingText / listDoiCounts / formatDoiCount
+    expect(readCountText(PROGRESS_ELEMENT_ID)).toBe("(0 rows, 0 DOIs, 0 with PDF)");
   });
 
   test("a count of one uses the singular", () => {
     statusView.handleStatusViewMessage({ type: "status", text: LOG_TEXT });
     // appendLogLine / updateAndFollowBottom / refreshIndicators / setHeadingText / formatEntriesLabel / chooseEntryName
     expect(readCountText(LOG_ELEMENT_ID)).toBe("(1 line)");
+    statusView.handleStatusViewMessage({ type: "progress-update", html: TABLE_HTML });
+    // replaceProgressTable / updateAndFollowBottom / refreshIndicators / setHeadingText / listDoiCounts / formatDoiCount
+    expect(readCountText(PROGRESS_ELEMENT_ID)).toBe("(1 row, 1 DOI, 1 with PDF)");
   });
 
   test("the shadow shows while the content is scrolled down", () => {
@@ -458,6 +478,29 @@ describe("reorganizing the progress table", () => {
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "reorganize-progress-table" });
     // requestProgressReorganization / showReceivedProgressTable / replaceProgressTable
     expect(findProgressArea().textContent).toBe("10.1/b");
+  });
+
+  test("hides the button with the number of new rows, which are no longer at the bottom", async () => {
+    setScrollPosition(findProgressArea(), TOP_POSITION);
+    statusView.handleStatusViewMessage({ type: "progress-update", html: TWO_ROWS_HTML });
+    // requestProgressReorganization
+    browser.runtime.sendMessage.mockResolvedValue({ html: TWO_ROWS_HTML });
+    document.getElementById(REORGANIZE_BUTTON_ID).click();
+    await waitForReorganizeRequest();
+    // requestProgressReorganization / showReorganizedProgressTable / forgetUnseenEntries / updateNewEntriesButton
+    expect(document.getElementById(PROGRESS_ELEMENT_ID + NEW_ENTRIES_ID_SUFFIX).hidden).toBe(true);
+  });
+
+  test("counts rows added after the reorganization as new again", async () => {
+    setScrollPosition(findProgressArea(), TOP_POSITION);
+    statusView.handleStatusViewMessage({ type: "progress-update", html: TABLE_HTML });
+    // requestProgressReorganization
+    browser.runtime.sendMessage.mockResolvedValue({ html: TABLE_HTML });
+    document.getElementById(REORGANIZE_BUTTON_ID).click();
+    await waitForReorganizeRequest();
+    statusView.handleStatusViewMessage({ type: "progress-update", html: TWO_ROWS_HTML });
+    // replaceProgressTable / updateAndFollowBottom / refreshIndicators / updateNewEntriesButton
+    expect(document.getElementById(PROGRESS_ELEMENT_ID + NEW_ENTRIES_ID_SUFFIX).textContent).toBe("▼ 1 new row");
   });
 
   test("reports in the log when the table cannot be reorganized", async () => {

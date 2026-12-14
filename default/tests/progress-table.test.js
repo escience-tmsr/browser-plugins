@@ -317,6 +317,53 @@ describe("the color of the DOI cell", () => {
   });
 });
 
+describe("the mark of a clicked link", () => {
+  function readStageSummaries() {
+    const tableDocument = new DOMParser().parseFromString(progressTable.renderProgressTableHtml(), "text/html");
+    return [...tableDocument.querySelectorAll(".stage-summary")].map((stageSummary) => stageSummary.textContent);
+  }
+
+  test("puts a check mark left of a clicked link", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_ACCESS_ERROR, PDF_URL);
+    progressTable.recordClickedLink(PDF_URL);
+    // renderRowHtml / renderStageCell / renderFilledStageCell / renderResult / renderClickedLinkMark
+    expect(readStageSummaries()).toEqual([`${STATUS_ACCESS_ERROR}: ✓ ${PDF_URL}`]);
+  });
+
+  test("marks every link to the clicked address, also in the DOI's other rows, and no other links", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PDF_LINK, STATUS_SUCCESS, PDF_URL);
+    progressTable.recordStage(DOI, SECOND_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PDF_URL);
+    progressTable.recordClickedLink(PDF_URL);
+    // renderRowHtml / renderStageCell / renderFilledStageCell / renderResult / renderClickedLinkMark
+    expect(readStageSummaries()).toEqual([
+      `${STATUS_SUCCESS}: ${PAGE_URL}`, `${STATUS_SUCCESS}: ✓ ${PDF_URL}`, `${STATUS_SUCCESS}: ✓ ${PDF_URL}`,
+    ]);
+  });
+
+  test("recognizes the address as the browser reads it from the link, with a slash added", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_ACCESS_ERROR, PAGE_URL);
+    // the link's address "http://example.com", as the status tab sends it
+    progressTable.recordClickedLink("http://example.com/");
+    // renderRowHtml / renderStageCell / renderFilledStageCell / renderResult / renderClickedLinkMark / normalizeAddress
+    expect(readStageSummaries()).toEqual([`${STATUS_ACCESS_ERROR}: ✓ ${PAGE_URL}`]);
+  });
+
+  test("keeps the check mark out of the cell's tooltip", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_ACCESS_ERROR, PDF_URL);
+    progressTable.recordClickedLink(PDF_URL);
+    // renderRowHtml / renderStageCell / renderFilledStageCell
+    expect(progressTable.renderProgressTableHtml()).toContain(`title="${STATUS_ACCESS_ERROR}: ${PDF_URL}"`);
+  });
+
+  test("leaves a cell with an address that cannot be read unmarked", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_ACCESS_ERROR, "http://");
+    progressTable.recordClickedLink(PDF_URL);
+    // renderRowHtml / renderStageCell / renderFilledStageCell / renderResult / renderClickedLinkMark / normalizeAddress
+    expect(readStageSummaries()).toEqual([`${STATUS_ACCESS_ERROR}: http://`]);
+  });
+});
+
 describe("renderProgressTableHtml", () => {
   test("renders a table with a header row and no data rows when empty", () => {
     const tableHtml = progressTable.renderProgressTableHtml();

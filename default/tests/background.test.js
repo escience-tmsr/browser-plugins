@@ -46,6 +46,7 @@ function mockOtherBackgroundScripts() {
     findLastPageNumber: jest.fn().mockReturnValue(1),
     // startOrSkipDoi / requestDoiMetadata
     fetchDoiMetadata: jest.fn().mockResolvedValue({ doiMetadata: PAPER_METADATA, failureReason: null }),
+    recordClickedLink: jest.fn(),
     recordDoiMetadata: jest.fn(),
     recordSavedPdfPath: jest.fn(),
     recordStage: jest.fn(),
@@ -68,6 +69,7 @@ function resetBackgroundState() {
   global.runningDoiList = null;
   global.listPauseTimeoutId = null;
   global.manualPdfCopies = new Map();
+  global.repeatedManualPdfUrls = new Set();
   global.manualPageLabels = new Map();
   global.chosenDownloadFolder = null;
 }
@@ -1454,6 +1456,15 @@ describe("processDownloadChange", () => {
       `${STATUS_ACCESS_ERROR}: Download interrupted (${CANCELLED})`, PDF_FILENAME);
   });
 
+  test("records the repeated download of a PDF found by hand, known by its number", async () => {
+    global.manualPdfCopies.set(DOWNLOAD_ID, createManualTab());
+    await processDownloadChange(stateChange("complete"));
+    // recordFinishedDownload / findManualPdfCopyKey / recordManualDownloadOutcome / recordCompletedManualDownload
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_DOWNLOAD, `${STATUS_SUCCESS}: downloaded by hand`, PDF_FILENAME);
+    // recordFinishedDownload / takeManualPdfCopy
+    expect(global.manualPdfCopies.size).toBe(0);
+  });
+
   test("ignores a copy that Firefox no longer knows", async () => {
     global.manualPdfCopies.set(PDF_URL, createManualTab());
     browser.downloads.search.mockResolvedValue([]);
@@ -1746,6 +1757,14 @@ describe("watching tabs opened from the table", () => {
       expect(self.reportStatus).toHaveBeenCalledWith(`Watching tab ${TAB_ID} for a PDF found by hand for ${DOI}`);
     });
 
+    test("marks the clicked link in the progress table", async () => {
+      mockStoredManualTabs(undefined);
+      await watchManualTab(TAB_ID, DOI, "1", CLICKED_URL);
+      expect(self.recordClickedLink).toHaveBeenCalledWith(CLICKED_URL);
+      // sendProgressUpdate
+      expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "progress-update", html: PROGRESS_TABLE_HTML });
+    });
+
     test("numbers the row of PDFs found by hand after the DOI's last row", async () => {
       mockStoredManualTabs(undefined);
       // chooseManualPageLabel / findOrCreateManualPageLabel / createNextManualPageLabel
@@ -1937,14 +1956,109 @@ describe("noticeManualTabResponse", () => {
     expect(global.manualPdfCopies.size).toBe(0);
   });
 
-  test("records a transfer that broke off as failed", async () => {
-    await noticeManualTabResponse(createPdfResponseDetails());
-    fakeFilter.error = "Channel redirected";
-    fakeFilter.onerror();
-    // noticeManualPdfResponse / copyManualPdf / collectPdfData / failManualPdfCopy / recordDownload / recordProgressStage
-    expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_DOWNLOAD,
-      `${STATUS_ACCESS_ERROR}: PDF transfer stopped: Channel redirected`, MANUAL_PDF_FILE_NAME);
-    // noticeManualPdfResponse / copyManualPdf / collectPdfData / failManualPdfCopy / reportPdfDownloadFailure
-    expectPdfDownloadFailureReported("PDF transfer stopped: Channel redirected");
+  describe("a transfer that broke off, such as one that Firefox saves as its own download", () => {
+    const TRANSFER_ERROR = "Invalid request ID";
+    const REPEAT_DOWNLOAD_ID = 9;
+
+    async function breakOffTransfer() {
+      await noticeManualTabResponse(createPdfResponseDetails());
+      fakeFilter.error = TRANSFER_ERROR;
+      return fakeFilter.onerror();
+    }
+
+    function mockRobotsAccess(accessAllowed) {
+      // handleBrokenManualTransfer / repeatManualPdfDownload
+      const blockReason = accessAllowed ? null : ROBOTS_BLOCK_REASON;
+      self.checkRobotsAccess = jest.fn().mockResolvedValue({ accessAllowed, blockReason });
+    }
+
+    function countDownloadStageRecords() {
+      return self.recordStage.mock.calls.filter(([, , stageName]) => stageName === STAGE_PDF_DOWNLOAD).length;
+    }
+
+    test("downloads the PDF's address again into the download folder when robots.txt allows it", async () => {
+      mockRobotsAccess(true);
+      await breakOffTransfer();
+      expect(self.checkRobotsAccess).toHaveBeenCalledWith(VIEWER_PDF_URL);
+      // handleBrokenManualTransfer / repeatManualPdfDownload / downloadManualPdfAgain
+      expect(browser.downloads.download).toHaveBeenCalledWith({
+        url: VIEWER_PDF_URL, filename: `${SESSION_FOLDER_NAME}/${MANUAL_PDF_FILE_NAME}`, saveAs: false,
+      });
+      // handleBrokenManualTransfer / repeatManualPdfDownload / downloadManualPdfAgain
+      expect(global.manualPdfCopies.get(REPEAT_DOWNLOAD_ID)).toEqual(createManualTab());
+      // handleBrokenManualTransfer / repeatManualPdfDownload
+      expect(self.reportStatus).toHaveBeenCalledWith(
+        `PDF transfer stopped: ${TRANSFER_ERROR}; downloading ${VIEWER_PDF_URL} again for ${DOI}`);
+      expect(countDownloadStageRecords()).toBe(0);
+    });
+
+    test("offers the address in the table when robots.txt does not allow downloading it again", async () => {
+      mockRobotsAccess(false);
+      await breakOffTransfer();
+      // handleBrokenManualTransfer / repeatManualPdfDownload / offerManualPdfRepeat / recordDownload / recordProgressStage
+      expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_DOWNLOAD,
+        `${STATUS_ACCESS_ERROR}: not downloaded again, ${ROBOTS_BLOCK_REASON}`, VIEWER_PDF_URL);
+      // handleBrokenManualTransfer / repeatManualPdfDownload / offerManualPdfRepeat
+      expect(self.reportStatus).toHaveBeenCalledWith(`🚫 Not downloading ${VIEWER_PDF_URL} again for ${DOI}: ` +
+        `${ROBOTS_BLOCK_REASON}; open it from the table to save it by hand`, true);
+      // handleBrokenManualTransfer / repeatManualPdfDownload / downloadManualPdfAgain
+      expect(browser.downloads.download).not.toHaveBeenCalled();
+    });
+
+    test("downloads an address again only once, and records a second broken transfer as failed", async () => {
+      mockRobotsAccess(false);
+      await breakOffTransfer();
+      self.recordStage.mockClear();
+      await breakOffTransfer();
+      // handleBrokenManualTransfer / repeatManualPdfDownload
+      expect(self.checkRobotsAccess).toHaveBeenCalledTimes(1);
+      // handleBrokenManualTransfer / failManualPdfCopy / recordDownload / recordProgressStage
+      expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_DOWNLOAD,
+        `${STATUS_ACCESS_ERROR}: PDF transfer stopped: ${TRANSFER_ERROR}`, MANUAL_PDF_FILE_NAME);
+      // handleBrokenManualTransfer / failManualPdfCopy / reportPdfDownloadFailure
+      expectPdfDownloadFailureReported(`PDF transfer stopped: ${TRANSFER_ERROR}`);
+    });
+
+    test("records a repeated download that cannot start as failed", async () => {
+      mockRobotsAccess(true);
+      // handleBrokenManualTransfer / repeatManualPdfDownload / downloadManualPdfAgain
+      browser.downloads.download.mockRejectedValue(new Error("Invalid filename"));
+      await breakOffTransfer();
+      // handleBrokenManualTransfer / repeatManualPdfDownload / downloadManualPdfAgain / failManualPdfCopy / recordDownload
+      expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_DOWNLOAD,
+        `${STATUS_ACCESS_ERROR}: Downloading the PDF again failed: Invalid filename`, MANUAL_PDF_FILE_NAME);
+    });
+
+    test("keeps the success of a copy that was saved before, and only logs the broken transfer", async () => {
+      mockRobotsAccess(true);
+      // handleBrokenManualTransfer / hasManualPdfCopy / isManualPdfCopySaved
+      const savedCopyCells = { stageStatus: `${STATUS_SUCCESS}: downloaded by hand` };
+      mockStageCells({ [`${MANUAL_PAGE_LABEL}/${STAGE_PDF_DOWNLOAD}`]: savedCopyCells });
+      await breakOffTransfer();
+      expect(countDownloadStageRecords()).toBe(0);
+      expect(self.checkRobotsAccess).not.toHaveBeenCalled();
+      // handleBrokenManualTransfer
+      expect(self.reportStatus).toHaveBeenCalledWith(
+        `PDF transfer stopped: ${TRANSFER_ERROR}, but the PDF for ${DOI} was already copied`);
+      expect(countReportedErrors()).toBe(0);
+    });
+
+    test("keeps a copy that is still being saved", async () => {
+      mockRobotsAccess(true);
+      await noticeManualTabResponse(createPdfResponseDetails());
+      await fakeFilter.onstop();  // saveManualPdfCopy: the copy is being saved
+      await breakOffTransfer();
+      // handleBrokenManualTransfer / hasManualPdfCopy / isManualPdfCopyBeingSaved
+      expect(self.checkRobotsAccess).not.toHaveBeenCalled();
+      expect(countDownloadStageRecords()).toBe(0);
+    });
+
+    test("does not count a copy of another row as this row's copy", async () => {
+      mockRobotsAccess(true);
+      global.manualPdfCopies.set(COPY_URL, { ...createManualTab(), manualPageLabel: "3 (by hand)" });
+      await breakOffTransfer();
+      // handleBrokenManualTransfer / hasManualPdfCopy / isManualPdfCopyBeingSaved / isSameManualRow
+      expect(self.checkRobotsAccess).toHaveBeenCalled();
+    });
   });
 });

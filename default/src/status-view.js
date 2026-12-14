@@ -33,6 +33,13 @@ const DOWNLOAD_FOLDER_INPUT_ID = "download-folder";
 const PRIMARY_MOUSE_BUTTON = 0;
 const MIDDLE_MOUSE_BUTTON = 1;
 const EMPTY_TAB_URL = "about:blank";
+const SHOWN_PARTS_SELECT_ID = "shown-parts";
+const PANE_CLASS = "pane";
+const SHOWN_PARTS_CHOICES = {
+  both: [PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID],
+  [PROGRESS_ELEMENT_ID]: [PROGRESS_ELEMENT_ID],
+  [LOG_ELEMENT_ID]: [LOG_ELEMENT_ID],
+};
 const ENTRY_KINDS = {
   [PROGRESS_ELEMENT_ID]: { singularName: "row", pluralName: "rows", countEntries: countTableBodyRows },
   [LOG_ELEMENT_ID]: { singularName: "line", pluralName: "lines", countEntries: countLogLines },
@@ -201,6 +208,7 @@ function initStatusView() {
   watchDoiField(document.getElementById(DOI_INPUT_ID));
   watchDoiListButtons(document.getElementById(DOI_LIST_FILE_INPUT_ID));
   watchDownloadFolderField(document.getElementById(DOWNLOAD_FOLDER_INPUT_ID));
+  watchShownPartsChoice(document.getElementById(SHOWN_PARTS_SELECT_ID));
   browser.runtime.onMessage.addListener(handleStatusViewMessage);
   return Promise.all([requestCurrentProgress(), requestDownloadFolder(document.getElementById(DOWNLOAD_FOLDER_INPUT_ID))]);
 }
@@ -343,6 +351,28 @@ function requestDownloadFolderChange(folderInput) {
     .catch(() => appendLogLine("Could not change the download folder."));
 }
 
+function watchShownPartsChoice(shownPartsSelect) {
+  shownPartsSelect.addEventListener("change", () => showChosenParts(shownPartsSelect.value));
+}
+
+// a hidden part keeps receiving its rows or lines, so it is complete when it is shown again
+function showChosenParts(shownPartsChoice) {
+  const chosenAreaIds = SHOWN_PARTS_CHOICES[shownPartsChoice];
+  for (const scrollAreaId of Object.keys(ENTRY_KINDS)) {
+    showOrHidePart(findScrollArea(scrollAreaId), chosenAreaIds.includes(scrollAreaId));
+  }
+}
+
+// a hidden part has no height to keep a scroll position in, so a part shown again starts at its newest entries
+function showOrHidePart(scrollArea, isChosen) {
+  const pane = scrollArea.closest(`.${PANE_CLASS}`);
+  const wasHidden = pane.hidden;
+  pane.hidden = !isChosen;
+  if (wasHidden && isChosen) {
+    jumpToBottom(scrollArea);
+  }
+}
+
 // without an answer from the background, the field stays empty
 function requestDownloadFolder(folderInput) {
   return browser.runtime.sendMessage({ type: GET_DOWNLOAD_FOLDER_MESSAGE_TYPE })
@@ -376,7 +406,7 @@ if (typeof module !== "undefined") {
     CSV_BUTTON_ID, REORGANIZE_PROGRESS_MESSAGE_TYPE, REORGANIZE_BUTTON_ID, START_DOI_LIST_MESSAGE_TYPE,
     STOP_DOI_LIST_MESSAGE_TYPE, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID,
     STOP_DOI_LIST_BUTTON_ID, START_JOB_MESSAGE_TYPE, DOI_INPUT_ID, PROCESS_DOI_BUTTON_ID, MISSING_DOI_TEXT,
-    GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, SET_DOWNLOAD_FOLDER_MESSAGE_TYPE, DOWNLOAD_FOLDER_INPUT_ID,
+    GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, SET_DOWNLOAD_FOLDER_MESSAGE_TYPE, DOWNLOAD_FOLDER_INPUT_ID, SHOWN_PARTS_SELECT_ID,
     openOrFocusStatusTab, handleStatusViewMessage, initStatusView,
   };
 }

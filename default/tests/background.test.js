@@ -90,6 +90,12 @@ function expectPdfDownloadFailureReported(failureReasonPattern) {
   expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching(`^❌ PDF download failed: ${failureReasonPattern}`), true);
 }
 
+// recordProgressStage / sendProgressUpdate shows the table, whose DOI cells are green only after recordSavedPdfPath
+function expectSavedPdfBeforeProgressUpdate() {
+  const savedPdfCallOrder = self.recordSavedPdfPath.mock.invocationCallOrder[0];
+  expect(savedPdfCallOrder).toBeLessThan(browser.runtime.sendMessage.mock.invocationCallOrder[0]);
+}
+
 function countReportedErrors() {
   return self.reportStatus.mock.calls.filter(([, isError]) => isError).length;
 }
@@ -1076,6 +1082,7 @@ describe("skipping a DOI whose PDF is saved already", () => {
     // startUnsavedDoi / startOrSkipDoi / skipSavedDoi / recordProgressStage
     expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PDF_DOWNLOAD, SKIPPED_STATUS, PDF_FILENAME);
     expect(self.recordSavedPdfPath).toHaveBeenCalledWith(DOI, 1, savedFilePath);
+    expectSavedPdfBeforeProgressUpdate();
     // startUnsavedDoi / startOrSkipDoi / startJobForDoi / openDoiPageInBackgroundTab
     expect(browser.tabs.create).not.toHaveBeenCalled();
     // startUnsavedDoi / startOrSkipDoi / skipSavedDoi / startNextListDoi
@@ -1431,6 +1438,7 @@ describe("processDownloadChange", () => {
     // recordFinishedDownload / recordManualDownloadOutcome / recordCompletedManualDownload
     expect(self.reportStatus).toHaveBeenCalledWith(`📥 PDF downloaded by hand for ${DOI}: ${PDF_FILENAME}`);
     expect(self.recordSavedPdfPath).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, SAVED_PATH);
+    expectSavedPdfBeforeProgressUpdate();
     // recordFinishedDownload / takeManualPdfCopy
     expect(global.manualPdfCopies.size).toBe(0);
     // recordFinishedDownload
@@ -1462,6 +1470,7 @@ describe("processDownloadChange", () => {
     // recordFinishedDownload / recordDownloadOutcome / recordCompletedDownload
     expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching(SAVED_PATH));
     expect(self.recordSavedPdfPath).toHaveBeenCalledWith(DOI, 1, SAVED_PATH);
+    expectSavedPdfBeforeProgressUpdate();
     // recordFinishedDownload / endCaptureSession
     expect(global.captureSession).toBe(null);
   });

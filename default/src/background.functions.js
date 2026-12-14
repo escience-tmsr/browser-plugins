@@ -40,7 +40,8 @@ const MANUAL_PDF_FILE_NAME_END = "-by-hand.pdf";
 const SESSION_FOLDER_NAME = createSessionFolderName(new Date());
 
 // global variables captureSession, jobPageCounter, pageLoadTimeoutId, runningJobDoi, jobTimeLimitId, runningDoiList,
-// listPauseTimeoutId, manualPdfCopies, manualPageLabels and chosenDownloadFolder are declared in background-listeners.js
+// listPauseTimeoutId, manualPdfCopies, repeatedManualPdfUrls, manualPageLabels and chosenDownloadFolder are declared in
+// background-listeners.js
 // EMPTY_TAB_URL is defined in src/status-view.js, loaded via manifest.json
 // browser, clearTimeout, setTimeout, Blob and URL are provided by the environment
 // calls to functions preceded by self involve functions defined in other files
@@ -634,8 +635,9 @@ function isFinishedDownload(downloadDelta) {
 
 // isCaptureDownload accepts any PDF while a capture is armed, so copies of PDFs found by hand are checked first
 function recordFinishedDownload(downloadDelta, downloadItem) {
-  if (downloadItem && manualPdfCopies.has(downloadItem.url)) {
-    recordManualDownloadOutcome(takeManualPdfCopy(downloadItem.url), downloadDelta, downloadItem);
+  const manualCopyKey = findManualPdfCopyKey(downloadItem);
+  if (manualCopyKey !== undefined) {
+    recordManualDownloadOutcome(takeManualPdfCopy(manualCopyKey), downloadDelta, downloadItem);
   } else if (downloadItem && captureSession !== null && isCaptureDownload(captureSession, downloadItem)) {
     recordDownloadOutcome(captureSession, downloadDelta, downloadItem);
     finishJob(captureSession.doi, readDownloadOutcome(downloadDelta));
@@ -651,9 +653,14 @@ function readDownloadOutcome(downloadDelta) {
   }
 }
 
-function takeManualPdfCopy(copyUrl) {
-  const manualTab = manualPdfCopies.get(copyUrl);
-  manualPdfCopies.delete(copyUrl);
+// a copy is known by its address, and a repeated download by its number, as Firefox's own copy has the same address
+function findManualPdfCopyKey(downloadItem) {
+  return [downloadItem?.url, downloadItem?.id].find((copyKey) => manualPdfCopies.has(copyKey));
+}
+
+function takeManualPdfCopy(copyKey) {
+  const manualTab = manualPdfCopies.get(copyKey);
+  manualPdfCopies.delete(copyKey);
   return manualTab;
 }
 
@@ -914,7 +921,7 @@ function copyManualPdf(manualTab, responseDetails) {
                       `${self.STATUS_SUCCESS}: viewed by hand`, responseDetails.url);
   collectPdfData(responseDetails,
                  (responseFilter, pdfChunks) => saveManualPdfCopy(manualTab, responseFilter, pdfChunks),
-                 (responseFilter) => failManualPdfCopy(manualTab, `PDF transfer stopped: ${responseFilter.error}`));
+                 (responseFilter) => handleBrokenManualTransfer(manualTab, responseDetails.url, responseFilter.error));
   if (isAttachmentResponse(responseDetails)) {
     return { responseHeaders: changeAttachmentToInline(responseDetails.responseHeaders) };
   }
@@ -954,6 +961,66 @@ async function saveManualPdfCopy(manualTab, responseFilter, pdfChunks) {
 
 function makeManualPdfFilename(doi) {
   return `${replaceSlashes(sanitizeDoi(doi))}${MANUAL_PDF_FILE_NAME_END}`;
+}
+
+// a link that asks the browser to save the PDF, such as Springer's download button, hands the transfer over to
+// Firefox's own download in Downloads, which the extension cannot copy; the PDF may have passed by before
+function handleBrokenManualTransfer(manualTab, pdfUrl, transferError) {
+  const transferFailure = `PDF transfer stopped: ${transferError}`;
+  if (hasManualPdfCopy(manualTab)) {
+    self.reportStatus(`${transferFailure}, but the PDF for ${manualTab.doi} was already copied`);
+  } else if (repeatedManualPdfUrls.has(pdfUrl)) {
+    failManualPdfCopy(manualTab, transferFailure);
+  } else {
+    return repeatManualPdfDownload(manualTab, pdfUrl, transferFailure);
+  }
+}
+
+function hasManualPdfCopy(manualTab) {
+  return isManualPdfCopySaved(manualTab) || isManualPdfCopyBeingSaved(manualTab);
+}
+
+function isManualPdfCopySaved(manualTab) {
+  const downloadCells = self.readStageCells(manualTab.doi, manualTab.manualPageLabel, self.STAGE_PDF_DOWNLOAD);
+  return downloadCells?.stageStatus?.startsWith(self.STATUS_SUCCESS) ?? false;
+}
+
+function isManualPdfCopyBeingSaved(manualTab) {
+  return [...manualPdfCopies.values()].some((copyTab) => isSameManualRow(copyTab, manualTab));
+}
+
+function isSameManualRow(copyTab, manualTab) {
+  return copyTab.doi === manualTab.doi && copyTab.manualPageLabel === manualTab.manualPageLabel;
+}
+
+// the extension downloads the address only once, and only when robots.txt allows it
+async function repeatManualPdfDownload(manualTab, pdfUrl, transferFailure) {
+  repeatedManualPdfUrls.add(pdfUrl);
+  const accessDecision = await self.checkRobotsAccess(pdfUrl);
+  if (accessDecision.accessAllowed) {
+    self.reportStatus(`${transferFailure}; downloading ${pdfUrl} again for ${manualTab.doi}`);
+    return downloadManualPdfAgain(manualTab, pdfUrl);
+  } else {
+    offerManualPdfRepeat(manualTab, pdfUrl, accessDecision.blockReason);
+  }
+}
+
+async function downloadManualPdfAgain(manualTab, pdfUrl) {
+  const copyFilePath = createDownloadFilePath(makeManualPdfFilename(manualTab.doi));
+  try {
+    const downloadId = await browser.downloads.download({ url: pdfUrl, filename: copyFilePath, saveAs: false });
+    manualPdfCopies.set(downloadId, manualTab);
+  } catch (error) {
+    failManualPdfCopy(manualTab, `Downloading the PDF again failed: ${error.message}`);
+  }
+}
+
+// the PDF's address becomes a link in the table, which opens the PDF in a tab, where it can be copied
+function offerManualPdfRepeat(manualTab, pdfUrl, blockReason) {
+  const failureStatus = `${self.STATUS_ACCESS_ERROR}: not downloaded again, ${blockReason}`;
+  recordDownload(createManualRow(manualTab), failureStatus, pdfUrl);
+  self.reportStatus(`🚫 Not downloading ${pdfUrl} again for ${manualTab.doi}: ${blockReason}; ` +
+                    "open it from the table to save it by hand", true);
 }
 
 function failManualPdfCopy(manualTab, failureReason) {

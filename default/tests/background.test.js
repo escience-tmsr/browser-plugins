@@ -4,7 +4,7 @@ const {
   CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON, OBJECT_URL_LIFETIME_MS, SESSION_FOLDER_NAME,
   createSessionFolderName, saveProgressCsv, changeAttachmentToInline, isPageResponse, finishJob, stopJobTimeLimit,
   JOB_TIME_LIMIT_MS, LIST_PAUSE_MS, startDoiList, stopDoiList, readDownloadFolder, chooseDownloadFolder,
-  armCapture, armCaptureAndNavigate, armCaptureOnly, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
+  armCapture, armCaptureAndNavigate, armCaptureOnly, checkBackgroundRequest, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
   recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
   sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
@@ -34,6 +34,8 @@ const VIEWER_PDF_URL = "https://pdf.publisher.example/1-S0004-main.pdf?token=abc
 const MANUAL_PDF_FILE_NAME = "10.1234_doi-by-hand.pdf";
 const OTHER_SESSION = { doi: "10.1234/other", pageNumber: 3 };
 const OTHER_PDF_FILENAME = "10.1234_other.pdf";
+const PAPER_METADATA = { title: "A paper", authors: "R. Sebastiani", year: "1994" };
+const EXTENSION_BASE_URL = "moz-extension://extension-id/";
 
 function mockOtherBackgroundScripts() {
   global.self = {
@@ -42,6 +44,9 @@ function mockOtherBackgroundScripts() {
     openOrFocusStatusTab: jest.fn().mockResolvedValue({}),
     // the DOI's last row in the progress table is its first page
     findLastPageNumber: jest.fn().mockReturnValue(1),
+    // startOrSkipDoi / requestDoiMetadata
+    fetchDoiMetadata: jest.fn().mockResolvedValue({ doiMetadata: PAPER_METADATA, failureReason: null }),
+    recordDoiMetadata: jest.fn(),
     recordSavedPdfPath: jest.fn(),
     recordStage: jest.fn(),
     renderProgressTableHtml: jest.fn().mockReturnValue(PROGRESS_TABLE_HTML),
@@ -1615,6 +1620,96 @@ describe("checkPageRequest", () => {
     expect(self.recordStage).toHaveBeenCalledWith(DOI, 2, STAGE_PUBLISHER_PAGE, BLOCK_STATUS, BLOCKED_URL);
     // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / recordPageBlock
     expect(global.jobPageCounter).toBe(1);
+  });
+});
+
+describe("checkBackgroundRequest", () => {
+  const BACKGROUND_PAGE_URL = `${EXTENSION_BASE_URL}_generated_background_page.html`;
+  const METADATA_URL = "https://api.crossref.org/v1/works/10.1234%2Fdoi/transform";
+
+  beforeEach(() => {
+    // isOwnBackgroundRequest
+    global.browser.runtime.getURL = jest.fn((pagePath) => EXTENSION_BASE_URL + pagePath);
+    // checkBackgroundRequestAccess
+    self.checkRobotsAccess = jest.fn().mockResolvedValue({ accessAllowed: true, blockReason: null });
+  });
+
+  test("allows a request of the background script that robots.txt allows", async () => {
+    await expect(checkBackgroundRequest({ url: METADATA_URL, originUrl: BACKGROUND_PAGE_URL })).resolves.toEqual({});
+    // checkBackgroundRequestAccess
+    expect(self.checkRobotsAccess).toHaveBeenCalledWith(METADATA_URL);
+  });
+
+  test("blocks a request of the background script that robots.txt disallows, and reports it", async () => {
+    // checkBackgroundRequestAccess
+    self.checkRobotsAccess.mockResolvedValue({ accessAllowed: false, blockReason: ROBOTS_BLOCK_REASON });
+    await expect(checkBackgroundRequest({ url: METADATA_URL, originUrl: BACKGROUND_PAGE_URL }))
+      .resolves.toEqual({ cancel: true });
+    // checkBackgroundRequestAccess
+    expect(self.reportStatus).toHaveBeenCalledWith(`🚫 Not fetching ${METADATA_URL}: ${ROBOTS_BLOCK_REASON}`, true);
+  });
+
+  test("allows a request of another extension or of Firefox without checking robots.txt", async () => {
+    await expect(checkBackgroundRequest({ url: METADATA_URL, originUrl: "moz-extension://other-id/background.html" }))
+      .resolves.toEqual({});
+    await expect(checkBackgroundRequest({ url: METADATA_URL })).resolves.toEqual({});
+    // checkBackgroundRequestAccess
+    expect(self.checkRobotsAccess).not.toHaveBeenCalled();
+  });
+});
+
+describe("the metadata of a DOI", () => {
+  async function waitForPromises() {
+    for (let promiseRound = 0; promiseRound < 10; promiseRound++) {
+      await Promise.resolve();
+    }
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    // startJobForDoi / openDoiPageInBackgroundTab
+    global.browser.tabs = {
+      create: jest.fn().mockResolvedValue({ id: TAB_ID }),
+      update: jest.fn().mockResolvedValue({}),
+      remove: jest.fn().mockResolvedValue(undefined),
+    };
+    // startJobForDoi / openDoiPageInBackgroundTab / startJobInTab / storeJobForTab
+    mockStorage({});
+  });
+
+  test("are fetched from the DOI's address when the DOI has finished, and recorded in the table", async () => {
+    await startJob(DOI);
+    await waitForPromises();
+    // finishJob / requestDoiMetadata
+    expect(self.fetchDoiMetadata).not.toHaveBeenCalled();
+    finishJob(DOI, "PDF saved");
+    await waitForPromises();
+    // finishJob / requestDoiMetadata
+    expect(self.fetchDoiMetadata).toHaveBeenCalledWith(DOI_URL);
+    // finishJob / requestDoiMetadata / recordMetadataResult
+    expect(self.recordDoiMetadata).toHaveBeenCalledWith(DOI, PAPER_METADATA);
+    // finishJob / requestDoiMetadata / recordMetadataResult / sendProgressUpdate
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "progress-update", html: PROGRESS_TABLE_HTML });
+  });
+
+  test("are fetched for a DOI that is skipped because its PDF is saved already", async () => {
+    // startUnsavedDoi / findSavedPdf
+    browser.downloads.search.mockResolvedValue([{ filename: `/home/user/Downloads/${SESSION_FOLDER_NAME}/${PDF_FILENAME}` }]);
+    await startJob(DOI);
+    await waitForPromises();
+    // startUnsavedDoi / startOrSkipDoi / skipSavedDoi / requestDoiMetadata / recordMetadataResult
+    expect(self.recordDoiMetadata).toHaveBeenCalledWith(DOI, PAPER_METADATA);
+  });
+
+  test("that cannot be fetched are reported in the log", async () => {
+    // finishJob / requestDoiMetadata
+    self.fetchDoiMetadata.mockResolvedValue({ doiMetadata: null, failureReason: "the request failed" });
+    await startJob(DOI);
+    finishJob(DOI, "PDF saved");
+    await waitForPromises();
+    // finishJob / requestDoiMetadata / recordMetadataResult
+    expect(self.reportStatus).toHaveBeenCalledWith(`No metadata for ${DOI}: the request failed`, true);
+    expect(self.recordDoiMetadata).not.toHaveBeenCalled();
   });
 });
 

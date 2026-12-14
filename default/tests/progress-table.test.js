@@ -7,6 +7,7 @@ const PDF_URL = "http://example.com/a.pdf";
 const PDF_FILENAME = "10.1000_example.pdf";
 const UNSAFE_DOI = "<script>doi</script>";
 const UNSAFE_URL = "http://a?x=1&y=2";
+const PAPER_METADATA = { title: "Applying GSAT to Non-Clausal Formulas", authors: "R. Sebastiani; A. Author", year: "1994" };
 
 let progressTable;
 
@@ -123,7 +124,8 @@ describe("readStageCells", () => {
 });
 
 describe("renderProgressCsv", () => {
-  const CSV_HEADER = '"doi","pdf path"\n';
+  const CSV_HEADER = '"doi","pdf path","title","authors","year"\n';
+  const NO_METADATA = ',"","",""';
   const SAVED_PATH = `/home/user/Downloads/${PDF_FILENAME}`;
   const OTHER_SAVED_PATH = "/home/user/Downloads/other.pdf";
 
@@ -133,31 +135,41 @@ describe("renderProgressCsv", () => {
 
   test("renders a doi without a saved PDF with an empty path", () => {
     progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
-    expect(progressTable.renderProgressCsv()).toBe(`${CSV_HEADER}"${DOI}",""\n`);
+    expect(progressTable.renderProgressCsv()).toBe(`${CSV_HEADER}"${DOI}",""${NO_METADATA}\n`);
   });
 
   test("renders a doi once with the path of its saved PDF, whichever row saved it", () => {
     progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
     progressTable.recordSavedPdfPath(DOI, SECOND_PAGE_NUMBER, SAVED_PATH);
-    expect(progressTable.renderProgressCsv()).toBe(`${CSV_HEADER}"${DOI}","${SAVED_PATH}"\n`);
+    expect(progressTable.renderProgressCsv()).toBe(`${CSV_HEADER}"${DOI}","${SAVED_PATH}"${NO_METADATA}\n`);
   });
 
   test("renders a line for each different PDF saved for a doi", () => {
     progressTable.recordSavedPdfPath(DOI, FIRST_PAGE_NUMBER, SAVED_PATH);
     progressTable.recordSavedPdfPath(DOI, SECOND_PAGE_NUMBER, OTHER_SAVED_PATH);
     progressTable.recordSavedPdfPath(DOI, "1 (by hand)", SAVED_PATH);
-    expect(progressTable.renderProgressCsv()).toBe(`${CSV_HEADER}"${DOI}","${SAVED_PATH}"\n"${DOI}","${OTHER_SAVED_PATH}"\n`);
+    expect(progressTable.renderProgressCsv()).toBe(`${CSV_HEADER}"${DOI}","${SAVED_PATH}"${NO_METADATA}\n"${DOI}","${OTHER_SAVED_PATH}"${NO_METADATA}\n`);
   });
 
   test("renders the dois in the order of the table", () => {
     progressTable.recordStage("10.1/b", FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
     progressTable.recordStage("10.1/a", FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
-    expect(progressTable.renderProgressCsv()).toBe(`${CSV_HEADER}"10.1/b",""\n"10.1/a",""\n`);
+    expect(progressTable.renderProgressCsv()).toBe(`${CSV_HEADER}"10.1/b",""${NO_METADATA}\n"10.1/a",""${NO_METADATA}\n`);
+  });
+
+  test("ends each line of a doi with its title, authors and year", () => {
+    progressTable.recordSavedPdfPath(DOI, FIRST_PAGE_NUMBER, SAVED_PATH);
+    progressTable.recordSavedPdfPath(DOI, SECOND_PAGE_NUMBER, OTHER_SAVED_PATH);
+    progressTable.recordDoiMetadata(DOI, PAPER_METADATA);
+    const metadataFields = '"Applying GSAT to Non-Clausal Formulas","R. Sebastiani; A. Author","1994"';
+    // renderDoiCsvLines / readMetadataValues
+    expect(progressTable.renderProgressCsv())
+      .toBe(`${CSV_HEADER}"${DOI}","${SAVED_PATH}",${metadataFields}\n"${DOI}","${OTHER_SAVED_PATH}",${metadataFields}\n`);
   });
 
   test("doubles the quotes inside a field", () => {
     progressTable.recordSavedPdfPath(DOI, FIRST_PAGE_NUMBER, '/home/user/Downloads/a "quoted", name.pdf');
-    expect(progressTable.renderProgressCsv()).toBe(`${CSV_HEADER}"${DOI}","/home/user/Downloads/a ""quoted"", name.pdf"\n`);
+    expect(progressTable.renderProgressCsv()).toBe(`${CSV_HEADER}"${DOI}","/home/user/Downloads/a ""quoted"", name.pdf"${NO_METADATA}\n`);
   });
 });
 
@@ -223,6 +235,47 @@ describe("reorganizeProgressTable", () => {
     recordPage("10.1/b", SECOND_PAGE_NUMBER);
     // findOrCreateRow
     expect(readRowOrder()).toEqual(["10.1/b#1", "10.1/a#1", "10.1/b#2"]);
+  });
+});
+
+describe("the metadata tooltip of the DOI cell", () => {
+  function readDoiCell() {
+    return new DOMParser().parseFromString(progressTable.renderProgressTableHtml(), "text/html").querySelector("tbody td");
+  }
+
+  test("shows the title, authors and year on lines of their own", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    progressTable.recordDoiMetadata(DOI, PAPER_METADATA);
+    // renderRowHtml / renderDoiCell
+    expect(readDoiCell().title).toBe("Applying GSAT to Non-Clausal Formulas\nR. Sebastiani; A. Author\n1994");
+    expect(readDoiCell().textContent).toBe(DOI);
+  });
+
+  test("leaves out empty fields", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    progressTable.recordDoiMetadata(DOI, { title: "A title", authors: "", year: "1994" });
+    // renderRowHtml / renderDoiCell
+    expect(readDoiCell().title).toBe("A title\n1994");
+  });
+
+  test("shows no tooltip for a doi without metadata", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    // renderRowHtml / renderDoiCell
+    expect(readDoiCell().hasAttribute("title")).toBe(false);
+  });
+
+  test("shows no tooltip for metadata with only empty fields", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    progressTable.recordDoiMetadata(DOI, { title: "", authors: "", year: "" });
+    // renderRowHtml / renderDoiCell
+    expect(readDoiCell().hasAttribute("title")).toBe(false);
+  });
+
+  test("escapes the metadata", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    progressTable.recordDoiMetadata(DOI, { title: '<i>A</i> "title"', authors: "", year: "" });
+    // renderRowHtml / renderDoiCell / escapeHtml
+    expect(progressTable.renderProgressTableHtml()).toContain('title="&lt;i&gt;A&lt;/i&gt; &quot;title&quot;"');
   });
 });
 

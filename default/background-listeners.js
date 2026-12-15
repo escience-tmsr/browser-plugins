@@ -45,6 +45,7 @@ let runningDoiList = null;
 let listPauseTimeoutId = null;
 const manualPdfCopies = new Map();
 const repeatedManualPdfUrls = new Set();
+const probedFileUrls = new Set();
 const manualPageLabels = new Map();
 let chosenDownloadFolder = null;
 

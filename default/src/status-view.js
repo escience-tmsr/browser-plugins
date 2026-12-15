@@ -14,8 +14,8 @@ const PROGRESS_REQUEST_MESSAGE_TYPE = "get-progress";
 const WATCH_MANUAL_TAB_MESSAGE_TYPE = "watch-manual-tab";
 const SAVE_PROGRESS_CSV_MESSAGE_TYPE = "save-progress-csv";
 const START_JOB_MESSAGE_TYPE = "start-job";
-const DOI_INPUT_ID = "doi-input";
-const PROCESS_DOI_BUTTON_ID = "process-doi";
+const PROCESS_SINGLE_DOI_BUTTON_ID = "process-single-doi";
+const DOI_PROMPT_TEXT = "DOI to process, such as 10.1613/jair.49:";
 const MISSING_DOI_TEXT = "Please enter a DOI.";
 const START_DOI_LIST_MESSAGE_TYPE = "start-doi-list";
 const STOP_DOI_LIST_MESSAGE_TYPE = "stop-doi-list";
@@ -226,7 +226,7 @@ function initStatusView() {
   watchLinkClicks(findScrollArea(PROGRESS_ELEMENT_ID));
   document.getElementById(CSV_BUTTON_ID).addEventListener("click", requestProgressCsvSave);
   document.getElementById(REORGANIZE_BUTTON_ID).addEventListener("click", requestProgressReorganization);
-  watchDoiField(document.getElementById(DOI_INPUT_ID));
+  document.getElementById(PROCESS_SINGLE_DOI_BUTTON_ID).addEventListener("click", () => askForDoi(DOI_PROMPT_TEXT));
   watchDoiListButtons(document.getElementById(DOI_LIST_FILE_INPUT_ID));
   watchDownloadFolderField(document.getElementById(DOWNLOAD_FOLDER_INPUT_ID));
   watchShownPartsChoice(document.getElementById(SHOWN_PARTS_SELECT_ID));
@@ -310,32 +310,26 @@ function forgetUnseenEntries(scrollArea) {
   updateNewEntriesButton(scrollArea);
 }
 
-function watchDoiField(doiInput) {
-  document.getElementById(PROCESS_DOI_BUTTON_ID).addEventListener("click", () => startEnteredDoi(doiInput));
-  doiInput.addEventListener("keydown", (keyEvent) => startDoiOnEnter(keyEvent, doiInput));
-}
-
-// while an input method is composing text, Enter confirms that text
-function startDoiOnEnter(keyEvent, doiInput) {
-  if (keyEvent.key === "Enter" && !keyEvent.isComposing) {
-    startEnteredDoi(doiInput);
+// Firefox's input box gives null for Cancel, which asks nothing more
+function askForDoi(promptText) {
+  const promptAnswer = prompt(promptText, "");
+  if (promptAnswer !== null) {
+    return startAnsweredDoi(promptAnswer.trim());
   }
 }
 
-function startEnteredDoi(doiInput) {
-  const enteredDoi = doiInput.value.trim();
+// an empty answer opens the input box again
+function startAnsweredDoi(enteredDoi) {
   if (enteredDoi !== "") {
-    return requestDoiStart(doiInput, enteredDoi);
+    return requestDoiStart(enteredDoi);
   } else {
-    appendLogLine(MISSING_DOI_TEXT);
+    return askForDoi(MISSING_DOI_TEXT);
   }
 }
 
 // the background reports an invalid DOI in the log itself
-function requestDoiStart(doiInput, enteredDoi) {
-  return browser.runtime.sendMessage({ type: START_JOB_MESSAGE_TYPE, doi: enteredDoi })
-    .then(() => { doiInput.value = ""; })
-    .catch(() => {});
+function requestDoiStart(enteredDoi) {
+  return browser.runtime.sendMessage({ type: START_JOB_MESSAGE_TYPE, doi: enteredDoi }).catch(() => {});
 }
 
 // a file dialog is opened through a hidden file input
@@ -437,7 +431,7 @@ if (typeof module !== "undefined") {
     SCROLL_BOTTOM_TOLERANCE_PX, WATCH_MANUAL_TAB_MESSAGE_TYPE, EMPTY_TAB_URL, SAVE_PROGRESS_CSV_MESSAGE_TYPE,
     CSV_BUTTON_ID, REORGANIZE_PROGRESS_MESSAGE_TYPE, REORGANIZE_BUTTON_ID, START_DOI_LIST_MESSAGE_TYPE,
     STOP_DOI_LIST_MESSAGE_TYPE, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID,
-    STOP_DOI_LIST_BUTTON_ID, START_JOB_MESSAGE_TYPE, DOI_INPUT_ID, PROCESS_DOI_BUTTON_ID, MISSING_DOI_TEXT,
+    STOP_DOI_LIST_BUTTON_ID, START_JOB_MESSAGE_TYPE, PROCESS_SINGLE_DOI_BUTTON_ID, DOI_PROMPT_TEXT, MISSING_DOI_TEXT,
     GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, SET_DOWNLOAD_FOLDER_MESSAGE_TYPE, DOWNLOAD_FOLDER_INPUT_ID, SHOWN_PARTS_SELECT_ID,
     openOrFocusStatusTab, handleStatusViewMessage, initStatusView,
   };

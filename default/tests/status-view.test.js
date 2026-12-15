@@ -2,7 +2,7 @@ const { STATUS_SUCCESS, STATUS_NOT_FOUND } = require("../src/progress-table");
 const {
   STATUS_VIEW_PAGE, PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID, COUNT_ID_SUFFIX, NEW_ENTRIES_ID_SUFFIX, SCROLLED_CLASS,
   SCROLL_BOTTOM_TOLERANCE_PX, CSV_BUTTON_ID, REORGANIZE_BUTTON_ID, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID,
-  STOP_DOI_LIST_BUTTON_ID, DOWNLOAD_FOLDER_INPUT_ID, DOI_INPUT_ID, PROCESS_DOI_BUTTON_ID, MISSING_DOI_TEXT,
+  STOP_DOI_LIST_BUTTON_ID, DOWNLOAD_FOLDER_INPUT_ID, PROCESS_SINGLE_DOI_BUTTON_ID, DOI_PROMPT_TEXT, MISSING_DOI_TEXT,
   SHOWN_PARTS_SELECT_ID,
 } = require("../src/status-view");
 
@@ -43,7 +43,7 @@ function setUpStatusPage() {
     `<input type="text" id="${DOWNLOAD_FOLDER_INPUT_ID}">` +
     `<select id="${SHOWN_PARTS_SELECT_ID}"><option value="both" selected></option><option value="progress"></option>` +
     `<option value="log"></option></select>` +
-    `<input type="text" id="${DOI_INPUT_ID}"><button id="${PROCESS_DOI_BUTTON_ID}"></button>` +
+    `<button id="${PROCESS_SINGLE_DOI_BUTTON_ID}"></button>` +
     createPaneHtml(PROGRESS_ELEMENT_ID) + createPaneHtml(LOG_ELEMENT_ID);
 }
 
@@ -588,11 +588,13 @@ describe("processing a DOI list", () => {
 describe("processing a single DOI", () => {
   const ENTERED_DOI = "10.1613/jair.49";
 
-  function findDoiInput() {
-    return document.getElementById(DOI_INPUT_ID);
+  function answerInputBoxes(promptAnswers) {
+    global.prompt = jest.fn();
+    promptAnswers.forEach((promptAnswer) => global.prompt.mockReturnValueOnce(promptAnswer));
   }
 
-  function waitForDoiRequest() {
+  function clickProcessSingleDoi() {
+    document.getElementById(PROCESS_SINGLE_DOI_BUTTON_ID).click();
     return new Promise((resolve) => setTimeout(resolve, 0));
   }
 
@@ -602,44 +604,41 @@ describe("processing a single DOI", () => {
     browser.runtime.sendMessage.mockClear();
   });
 
-  test("asks the background to process the entered DOI, and empties the field", async () => {
-    findDoiInput().value = `  ${ENTERED_DOI} `;
-    document.getElementById(PROCESS_DOI_BUTTON_ID).click();
-    await waitForDoiRequest();
-    // watchDoiField / startEnteredDoi / requestDoiStart
-    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "start-job", doi: ENTERED_DOI });
-    expect(findDoiInput().value).toBe("");
-  });
-
-  test("processes the entered DOI when Enter is pressed, but not while an input method is composing text", async () => {
-    findDoiInput().value = ENTERED_DOI;
-    findDoiInput().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true }));
-    findDoiInput().dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
-    await waitForDoiRequest();
-    // watchDoiField / startDoiOnEnter / startEnteredDoi / requestDoiStart
-    expect(browser.runtime.sendMessage).not.toHaveBeenCalled();
-    findDoiInput().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
-    await waitForDoiRequest();
+  test("asks for a DOI in an empty input box, and asks the background to process it", async () => {
+    answerInputBoxes([`  ${ENTERED_DOI} `]);
+    await clickProcessSingleDoi();
+    // askForDoi
+    expect(prompt).toHaveBeenCalledWith(DOI_PROMPT_TEXT, "");
+    // askForDoi / startAnsweredDoi / requestDoiStart
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "start-job", doi: ENTERED_DOI });
   });
 
-  test("asks for a DOI in the log when the field is empty", async () => {
-    findDoiInput().value = "   ";
-    document.getElementById(PROCESS_DOI_BUTTON_ID).click();
-    await waitForDoiRequest();
-    // watchDoiField / startEnteredDoi / appendLogLine
-    expect(findLogArea().textContent).toBe(MISSING_DOI_TEXT);
-    // watchDoiField / startEnteredDoi / requestDoiStart
+  test("asks again for a DOI after an empty answer", async () => {
+    answerInputBoxes(["   ", ENTERED_DOI]);
+    await clickProcessSingleDoi();
+    // askForDoi / startAnsweredDoi / askForDoi
+    expect(prompt.mock.calls).toEqual([[DOI_PROMPT_TEXT, ""], [MISSING_DOI_TEXT, ""]]);
+    // askForDoi / startAnsweredDoi / askForDoi / startAnsweredDoi / requestDoiStart
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "start-job", doi: ENTERED_DOI });
+  });
+
+  test("does nothing when the input box is cancelled, also after an empty answer", async () => {
+    answerInputBoxes(["", null]);
+    await clickProcessSingleDoi();
+    // askForDoi / startAnsweredDoi / askForDoi
+    expect(prompt).toHaveBeenCalledTimes(2);
+    // askForDoi / startAnsweredDoi / requestDoiStart
     expect(browser.runtime.sendMessage).not.toHaveBeenCalled();
   });
 
-  test("keeps the entered DOI when the background does not accept it", async () => {
-    // watchDoiField / startEnteredDoi / requestDoiStart
+  test("leaves a DOI that the background does not accept to the background's log line", async () => {
+    // askForDoi / startAnsweredDoi / requestDoiStart
     browser.runtime.sendMessage.mockRejectedValue(new Error('Invalid DOI: "???"'));
-    findDoiInput().value = "???";
-    document.getElementById(PROCESS_DOI_BUTTON_ID).click();
-    await waitForDoiRequest();
-    expect(findDoiInput().value).toBe("???");
+    answerInputBoxes(["???"]);
+    await clickProcessSingleDoi();
+    // askForDoi
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(findLogArea().textContent).toBe("");
   });
 });
 

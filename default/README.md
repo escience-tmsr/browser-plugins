@@ -4,7 +4,7 @@ This browser extension reads a DOI and tries to download the PDF of the paper as
 
 ## Usage
 
-This describes version 4.2 of the extension.
+This describes version 4.3 of the extension.
 
 The browser extension was developed for and tested in the [Firefox](https://www.firefox.com) browser. Before being able to process a DOI, the extension needs to be installed in the browser:
 
@@ -14,7 +14,7 @@ The browser extension was developed for and tested in the [Firefox](https://www.
 4. Click on the button `Load Temporary Add-on`
 5. Open the extension's file `manifest.json`, it should be available from your computer disk together with the other files from this directory, file path: browser-plugins/default/manifest.json
 
-Instead of downloading the repository, you can download the file `tmsr-doi-downloader-4.2.zip` of [release 4.2](https://github.com/escience-tmsr/browser-plugins/releases/tag/v4.2) in step 1, and open that file in step 5. A temporary add-on stays installed until Firefox is closed.
+Instead of downloading the repository, you can download the file `tmsr-doi-downloader-4.3.zip` of [release 4.3](https://github.com/escience-tmsr/browser-plugins/releases/tag/v4.3) in step 1, and open that file in step 5. A temporary add-on stays installed until Firefox is closed.
 
 The properties of the extension should be shown now, including the status message "Running". If the status message is "Stopped", additional steps might be necessary:
 

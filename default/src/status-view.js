@@ -47,9 +47,11 @@ const SHOWN_PARTS_CHOICES = {
 const DOI_WITH_PDF_CLASS = "status-success";
 const ENTRY_KINDS = {
   [PROGRESS_ELEMENT_ID]: {
-    singularName: "row", pluralName: "rows", countEntries: countTableBodyRows, listOtherCounts: listDoiCounts,
+    singularName: "row", pluralName: "rows", countEntries: countTableBodyRows, listHeadingCounts: listDoiCounts,
   },
-  [LOG_ELEMENT_ID]: { singularName: "line", pluralName: "lines", countEntries: countLogLines, listOtherCounts: () => [] },
+  [LOG_ELEMENT_ID]: {
+    singularName: "line", pluralName: "lines", countEntries: countLogLines, listHeadingCounts: listLogLineCount,
+  },
 };
 
 const seenEntryCounts = { [PROGRESS_ELEMENT_ID]: 0, [LOG_ELEMENT_ID]: 0 };
@@ -130,8 +132,7 @@ function refreshIndicators(scrollArea) {
 }
 
 function setHeadingText(scrollArea) {
-  const entriesLabel = formatEntriesLabel(scrollArea, countEntries(scrollArea));
-  const headingCounts = [entriesLabel, ...getEntryKind(scrollArea).listOtherCounts(scrollArea)];
+  const headingCounts = getEntryKind(scrollArea).listHeadingCounts(scrollArea);
   findHeadingCountElement(scrollArea).textContent = `(${headingCounts.join(", ")})`;
 }
 
@@ -173,6 +174,10 @@ function formatDoiCount(doiCount) {
 
 function countDistinctTexts(tableCells) {
   return new Set(tableCells.map((tableCell) => tableCell.textContent)).size;
+}
+
+function listLogLineCount(logArea) {
+  return [formatEntriesLabel(logArea, countLogLines(logArea))];
 }
 
 function countLogLines(logArea) {

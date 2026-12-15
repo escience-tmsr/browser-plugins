@@ -32,9 +32,9 @@ These steps assume that you have installed the TMSR DOI Downloader extension in 
 1. In Firefox, click on the puzzle icon in the top right (Extensions)
 2. Next, click on "TMSR DOI Downloader"
 3. A new web page with a table will open
-4. (Optional) Change the download folder's name (Folder in Downloads)
-5. Enter a DOI in the DOI field (for example: 10.1613/jair.49)
-6. Press Enter or click on the "Process DOI" button
+4. (Optional) Change the download folder's name (Downloads/tmsr...)
+5. Click on the "Process single DOI" button
+6. Enter a DOI in the box that opens (for example: 10.1613/jair.49)
 7. The software will fetch the PDF related to the DOI
 8. The PDF file will be stored in the selected download folder
 
@@ -44,7 +44,7 @@ These steps assume that you have installed the TMSR DOI Downloader extension in 
 2. In Firefox, click on the puzzle icon in the top right (Extensions)
 3. Next, click on "TMSR DOI Downloader"
 4. A new web page with a table will open
-5. (Optional) Change the download folder's name (Folder in Downloads)
+5. (Optional) Change the download folder's name (Downloads/tmsr...)
 6. Press the button "Process DOI list"
 7. A file browser will open: select the text file with DOIs
 8. The software will fetch the PDFs related to the DOIs

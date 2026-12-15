@@ -1061,14 +1061,15 @@ function formatTwoDigits(dateNumber) {
 // an empty name brings back the session's own folder; a new session starts with its own folder again
 function chooseDownloadFolder(requestedFolderName) {
   const folderName = requestedFolderName.trim();
-  if (isValidFolderName(folderName)) {
+  const folderNameAccepted = isValidFolderName(folderName);
+  if (folderNameAccepted) {
     chosenDownloadFolder = folderName || null;
     self.reportStatus(`Saving files in Downloads/${readDownloadFolder()}`);
   } else {
     self.reportStatus(`Cannot save files in Downloads/${folderName}: use folder names separated by /, without . or .. ` +
                       "and without the characters < > : \" \\ | ? *", true);
   }
-  return { downloadFolder: readDownloadFolder() };
+  return { downloadFolder: readDownloadFolder(), folderNameAccepted };
 }
 
 function isValidFolderName(folderName) {

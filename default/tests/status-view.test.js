@@ -2,7 +2,8 @@ const { STATUS_SUCCESS, STATUS_NOT_FOUND } = require("../src/progress-table");
 const {
   STATUS_VIEW_PAGE, PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID, COUNT_ID_SUFFIX, NEW_ENTRIES_ID_SUFFIX, SCROLLED_CLASS,
   SCROLL_BOTTOM_TOLERANCE_PX, CSV_BUTTON_ID, REORGANIZE_BUTTON_ID, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID,
-  STOP_DOI_LIST_BUTTON_ID, DOWNLOAD_FOLDER_INPUT_ID, PROCESS_SINGLE_DOI_BUTTON_ID, DOI_PROMPT_TEXT, MISSING_DOI_TEXT,
+  STOP_DOI_LIST_BUTTON_ID, DOWNLOAD_FOLDER_BUTTON_ID, DOWNLOAD_FOLDER_PROMPT_TEXT, ILLEGAL_FOLDER_NAME_TEXT,
+  PROCESS_SINGLE_DOI_BUTTON_ID, DOI_PROMPT_TEXT, MISSING_DOI_TEXT,
   SHOWN_PARTS_SELECT_ID,
 } = require("../src/status-view");
 
@@ -40,7 +41,7 @@ function setUpStatusPage() {
   document.body.innerHTML = `<button id="${CSV_BUTTON_ID}"></button><button id="${DOI_LIST_BUTTON_ID}"></button>` +
     `<button id="${REORGANIZE_BUTTON_ID}"></button>` +
     `<button id="${STOP_DOI_LIST_BUTTON_ID}"></button><input type="file" id="${DOI_LIST_FILE_INPUT_ID}" hidden>` +
-    `<input type="text" id="${DOWNLOAD_FOLDER_INPUT_ID}">` +
+    `<button id="${DOWNLOAD_FOLDER_BUTTON_ID}"></button>` +
     `<select id="${SHOWN_PARTS_SELECT_ID}"><option value="both" selected></option><option value="progress"></option>` +
     `<option value="log"></option></select>` +
     `<button id="${PROCESS_SINGLE_DOI_BUTTON_ID}"></button>` +
@@ -705,11 +706,23 @@ describe("choosing the shown parts", () => {
 });
 
 describe("the download folder", () => {
-  function findFolderInput() {
-    return document.getElementById(DOWNLOAD_FOLDER_INPUT_ID);
+  function findFolderButton() {
+    return document.getElementById(DOWNLOAD_FOLDER_BUTTON_ID);
   }
 
-  function waitForFolderRequest() {
+  function answerInputBoxes(promptAnswers) {
+    global.prompt = jest.fn();
+    promptAnswers.forEach((promptAnswer) => global.prompt.mockReturnValueOnce(promptAnswer));
+  }
+
+  // the background's answers to the folder names in the order they are sent
+  function answerFolderChanges(folderResponses) {
+    browser.runtime.sendMessage.mockReset();
+    folderResponses.forEach((folderResponse) => browser.runtime.sendMessage.mockResolvedValueOnce(folderResponse));
+  }
+
+  function clickFolderButton() {
+    findFolderButton().click();
     return new Promise((resolve) => setTimeout(resolve, 0));
   }
 
@@ -718,53 +731,66 @@ describe("the download folder", () => {
     await statusView.initStatusView();
   });
 
-  test("shows the folder in use when the status tab opens", () => {
+  test("shows the folder in use on the button, and in full in its tooltip, when the status tab opens", () => {
     // requestDownloadFolder / showDownloadFolder
-    expect(findFolderInput().value).toBe(SESSION_FOLDER);
+    expect(findFolderButton().textContent).toBe(`📁 Downloads/${SESSION_FOLDER}`);
+    expect(findFolderButton().title)
+      .toBe(`The PDFs and the CSV are saved in Downloads/${SESSION_FOLDER}; click to change the folder`);
   });
 
-  // jsdom does not leave fields, so the change event that Firefox sends then is sent by hand
-  function changeFolderField(folderName) {
-    findFolderInput().value = folderName;
-    findFolderInput().dispatchEvent(new Event("change"));
-  }
-
-  test("asks the background to use the changed folder, and shows the folder in use", async () => {
-    // requestDownloadFolderChange
-    browser.runtime.sendMessage.mockResolvedValue({ downloadFolder: "papers" });
-    changeFolderField(" papers ");
-    await waitForFolderRequest();
-    // watchDownloadFolderField / requestDownloadFolderChange
+  test("asks for a folder, starting with the folder in use, and shows the folder that the background uses", async () => {
+    answerInputBoxes([" papers "]);
+    answerFolderChanges([{ downloadFolder: "papers", folderNameAccepted: true }]);
+    await clickFolderButton();
+    // watchDownloadFolderButton / askForDownloadFolder
+    expect(prompt).toHaveBeenCalledWith(DOWNLOAD_FOLDER_PROMPT_TEXT, SESSION_FOLDER);
+    // watchDownloadFolderButton / askForDownloadFolder / requestDownloadFolderChange
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "set-download-folder", folderName: " papers " });
-    // watchDownloadFolderField / requestDownloadFolderChange / showDownloadFolder
-    expect(findFolderInput().value).toBe("papers");
+    // watchDownloadFolderButton / askForDownloadFolder / requestDownloadFolderChange / showChosenDownloadFolder / showDownloadFolder
+    expect(findFolderButton().textContent).toBe("📁 Downloads/papers");
+    expect(prompt).toHaveBeenCalledTimes(1);
   });
 
-  test("does not use the text while it is being typed", async () => {
+  test("asks again, with the refused name, after an illegal name", async () => {
+    answerInputBoxes(["a:b", "a-b"]);
+    answerFolderChanges([
+      { downloadFolder: SESSION_FOLDER, folderNameAccepted: false }, { downloadFolder: "a-b", folderNameAccepted: true },
+    ]);
+    await clickFolderButton();
+    // watchDownloadFolderButton / askForDownloadFolder / requestDownloadFolderChange / showChosenDownloadFolder / askForDownloadFolder
+    expect(prompt.mock.calls).toEqual([[DOWNLOAD_FOLDER_PROMPT_TEXT, SESSION_FOLDER], [ILLEGAL_FOLDER_NAME_TEXT, "a:b"]]);
+    expect(ILLEGAL_FOLDER_NAME_TEXT).toMatch(/^Illegal name/);
+    // ... / showChosenDownloadFolder / askForDownloadFolder / requestDownloadFolderChange / showChosenDownloadFolder / showDownloadFolder
+    expect(findFolderButton().textContent).toBe("📁 Downloads/a-b");
+  });
+
+  test("leaves the folder as it is when the input box is cancelled", async () => {
+    answerInputBoxes([null]);
     browser.runtime.sendMessage.mockClear();
-    findFolderInput().value = "pap";
-    findFolderInput().dispatchEvent(new Event("input"));
-    await waitForFolderRequest();
-    // watchDownloadFolderField / requestDownloadFolderChange
+    await clickFolderButton();
+    // watchDownloadFolderButton / askForDownloadFolder / requestDownloadFolderChange
     expect(browser.runtime.sendMessage).not.toHaveBeenCalled();
+    expect(findFolderButton().textContent).toBe(`📁 Downloads/${SESSION_FOLDER}`);
   });
 
   test("reports in the log when the folder cannot be changed", async () => {
-    // requestDownloadFolderChange
+    answerInputBoxes(["papers"]);
+    // watchDownloadFolderButton / askForDownloadFolder / requestDownloadFolderChange
     browser.runtime.sendMessage.mockRejectedValue(new Error("no receiver"));
-    changeFolderField("papers");
-    await waitForFolderRequest();
-    // watchDownloadFolderField / requestDownloadFolderChange / appendLogLine
+    await clickFolderButton();
+    // watchDownloadFolderButton / askForDownloadFolder / requestDownloadFolderChange / appendLogLine
     expect(findLogArea().textContent).toBe("Could not change the download folder.");
   });
 
-  test("leaves the field empty when the background has no answer", async () => {
+  test("starts the input box empty when the background has not told the folder in use", async () => {
     setUpStatusPage();
     // requestDownloadFolder
     browser.runtime.sendMessage.mockRejectedValue(new Error("no receiver"));
     await statusView.initStatusView();
-    // requestDownloadFolder / showDownloadFolder
-    expect(findFolderInput().value).toBe("");
+    answerInputBoxes([null]);
+    await clickFolderButton();
+    // watchDownloadFolderButton / askForDownloadFolder
+    expect(prompt).toHaveBeenCalledWith(DOWNLOAD_FOLDER_PROMPT_TEXT, "");
   });
 });
 

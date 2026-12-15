@@ -1175,21 +1175,22 @@ describe("choosing the download folder", () => {
   });
 
   test("uses a chosen folder, and reports it", () => {
-    expect(chooseDownloadFolder("  tmsr/workshop papers ")).toEqual({ downloadFolder: "tmsr/workshop papers" });
+    expect(chooseDownloadFolder("  tmsr/workshop papers "))
+      .toEqual({ downloadFolder: "tmsr/workshop papers", folderNameAccepted: true });
     expect(readDownloadFolder()).toBe("tmsr/workshop papers");
     expect(self.reportStatus).toHaveBeenCalledWith("Saving files in Downloads/tmsr/workshop papers");
   });
 
   test("goes back to the session folder for an empty name", () => {
     global.chosenDownloadFolder = "papers";
-    expect(chooseDownloadFolder(" ")).toEqual({ downloadFolder: SESSION_FOLDER_NAME });
+    expect(chooseDownloadFolder(" ")).toEqual({ downloadFolder: SESSION_FOLDER_NAME, folderNameAccepted: true });
     expect(self.reportStatus).toHaveBeenCalledWith(`Saving files in Downloads/${SESSION_FOLDER_NAME}`);
   });
 
   test.each(["../papers", "papers/./x", "/papers", "papers//x", "papers/", "papers:2026", "a<b", "what?", "tab\tname"])(
     "refuses the name %p, which Firefox would not accept, and keeps the folder in use", (refusedName) => {
       global.chosenDownloadFolder = "papers";
-      expect(chooseDownloadFolder(refusedName)).toEqual({ downloadFolder: "papers" });
+      expect(chooseDownloadFolder(refusedName)).toEqual({ downloadFolder: "papers", folderNameAccepted: false });
       expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching(/^Cannot save files in Downloads\//), true);
     });
 

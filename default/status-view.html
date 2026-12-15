@@ -33,6 +33,7 @@
       }
       .controls button { padding: 1px 8px; font-size: 12px; cursor: pointer; }
       .controls input, .controls select { font-size: 12px; }
+      .controls .folder-button { max-width: 24em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       table { border-collapse: collapse; width: 100%; }
       th, td {
         border: 1px solid #ccc; vertical-align: top; text-align: left;
@@ -65,10 +66,8 @@
           <option value="log">Log only</option>
         </select>
       </label>
-      <label>Folder in Downloads:
-        <input type="text" id="download-folder" size="24"
-               title="Where the PDFs and the CSV are saved; empty for a new folder for this session">
-      </label>
+      <button type="button" id="download-folder" class="folder-button"
+              title="Where the PDFs and the CSV are saved; click to change the folder">📁 Downloads/</button>
       <button type="button" id="progress-csv"
               title="The DOIs and the full paths of their saved PDFs, as a CSV file">Download Progress CSV</button>
       <input type="file" id="doi-list-file" accept=".txt,text/plain" hidden>

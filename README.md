@@ -64,6 +64,7 @@ A download process may fail because of a block by a website. In that case you ma
 5. The PDF will be stored in the selected download folder
 6. The progress table will create a new row with "SUCCESS" for this DOI
 7. As long as the table does not mention "SUCCESS", extra actions might be necessary
+8. A check mark (✓) left of a link indicates that the link has been clicked
 
 ### 3.2. Overview of the downloaded PDFs
 

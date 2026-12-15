@@ -12,7 +12,7 @@ TMSR DOI Downloader currently works only with the Firefox web browser. We are wo
 
 These steps assume that Firefox is installed on your computer
 
-1. Download the zip file with the latest release of the software: 
+1. Download the zip file with the latest release of the software:
    https://github.com/escience-tmsr/browser-plugins/releases/download/v4.2/tmsr-doi-downloader-4.2.zip
 2. In Firefox, enter `about:debugging` in the address bar
 3. Click on "This Firefox" in the top left
@@ -20,7 +20,7 @@ These steps assume that Firefox is installed on your computer
 5. A file browser will open: select the downloaded zip file
 6. You should now see a new add-on: "TMSR DOI Downloader"
 
-Firefox removes the extension when it closes, so steps 2-5 need to 
+Firefox removes the extension when it closes, so steps 2-5 need to
 be repeated after each restart of Firefox
 
 ## 2. Usage
@@ -32,10 +32,10 @@ These steps assume that you have installed the TMSR DOI Downloader extension in 
 1. In Firefox, click on the puzzle icon in the top right (Extensions)
 2. Next, click on "TMSR DOI Downloader"
 3. A new web page with a table will open
-4. (Optional) Change the download folder's name (Folder in Downloads)
-5. Enter a DOI in the DOI field (for example: 10.1613/jair.49)
-6. Press Enter or click on the "Process DOI" button
-7. The software will fetch the PDF related to the DOI
+4. (Optional) Click on the download folder (Downloads/tmsr...) to change it
+5. Click on the "Process single DOI" button
+6. Enter a DOI in the box that opens (for example: 10.1613/jair.49)
+7. The software will fetch the PDF related to the DOI, which takes some time
 8. The PDF file will be stored in the selected download folder
 
 ### 2.2. Downloading multiple PDFs
@@ -44,12 +44,13 @@ These steps assume that you have installed the TMSR DOI Downloader extension in 
 2. In Firefox, click on the puzzle icon in the top right (Extensions)
 3. Next, click on "TMSR DOI Downloader"
 4. A new web page with a table will open
-5. (Optional) Change the download folder's name (Folder in Downloads)
+5. (Optional) Click on the download folder (Downloads/tmsr...) to change it
 6. Press the button "Process DOI list"
 7. A file browser will open: select the text file with DOIs
-8. The software will fetch the PDFs related to the DOIs
-9. The process will create a progress table row for each DOI 
+8. The software will fetch the PDFs related to the DOIs, which takes some time
+9. The process will create a progress table row for each DOI
 10. The PDF files will be stored in the selected download folder
+11. DOIs with existing PDF files will be skipped
 
 ## 3. Tips
 
@@ -63,7 +64,8 @@ A download process may fail because of a block by a website. In that case you ma
 4. When you get asked for your institutional credentials, please log in
 5. The PDF will be stored in the selected download folder
 6. The progress table will create a new row with "SUCCESS" for this DOI
-7. As long as the table does not mention "SUCCESS", extra actions might be necessary
+7. Extra actions might be necessary until "SUCCESS" appears in the "pdf download" column
+8. A check mark (✓) left of a link indicates that the link has been clicked
 
 ### 3.2. Overview of the downloaded PDFs
 

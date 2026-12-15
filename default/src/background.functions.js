@@ -18,6 +18,12 @@ const SKIPPED_DOI_PAUSE_MS = 0;
 const ALREADY_SAVED_REASON = "already saved";
 const DOI_RESOLVER_URL = "https://doi.org/";
 const MAX_DOI_LENGTH = 100;
+// DOIs may contain any visible character, such as the brackets in 10.1016/S1090-5138(97)00014-7
+const INVISIBLE_CHARACTERS_PATTERN = /[\s\p{C}]+/gu;
+// a DOI consists of a prefix starting with 10. and a suffix, separated by a slash
+const DOI_SYNTAX_PATTERN = /^10\.[^/]+\/./;
+// slashes would create subfolders, and the other characters are not allowed in Windows file names
+const UNSAFE_FILENAME_CHARACTERS_PATTERN = /[/\\<>:"|?*]+/g;
 const SEARCH_PHRASES = ["PDF", "download"];
 const FIRST_PAGE_NUMBER = 1;
 const PROGRESS_STAGE_PAGE = "page";
@@ -40,8 +46,8 @@ const MANUAL_PDF_FILE_NAME_END = "-by-hand.pdf";
 const SESSION_FOLDER_NAME = createSessionFolderName(new Date());
 
 // global variables captureSession, jobPageCounter, pageLoadTimeoutId, runningJobDoi, jobTimeLimitId, runningDoiList,
-// listPauseTimeoutId, manualPdfCopies, repeatedManualPdfUrls, manualPageLabels and chosenDownloadFolder are declared in
-// background-listeners.js
+// listPauseTimeoutId, manualPdfCopies, repeatedManualPdfUrls, probedFileUrls, manualPageLabels and chosenDownloadFolder
+// are declared in background-listeners.js
 // EMPTY_TAB_URL is defined in src/status-view.js, loaded via manifest.json
 // browser, clearTimeout, setTimeout, Blob and URL are provided by the environment
 // calls to functions preceded by self involve functions defined in other files
@@ -50,7 +56,7 @@ const SESSION_FOLDER_NAME = createSessionFolderName(new Date());
 function startJob(doi) {
   self.reportStatus("Entering startJob");
   const normalizedDoi = sanitizeDoi(doi);
-  if (normalizedDoi) {
+  if (isValidDoi(normalizedDoi)) {
     return startDoiList([normalizedDoi]);
   } else {
     return rejectInvalidDoi(doi);
@@ -62,13 +68,21 @@ function sanitizeDoi(doi) {
     .trim()
     .replace(/^doi:\s*/i, "")
     .replace(/^(https?:\/\/)?doi.org\//i, "")
-    .replace(/[^a-z0-9./-]+/gi, "_")
-    .replace(/^_+|_+$/g, "")
+    .replace(INVISIBLE_CHARACTERS_PATTERN, "_")
     .slice(0, MAX_DOI_LENGTH);
 }
 
+function isValidDoi(normalizedDoi) {
+  return DOI_SYNTAX_PATTERN.test(normalizedDoi);
+}
+
+// characters such as # and ? in older DOIs would otherwise end the path of the doi.org address
+function makeDoiUrl(doi) {
+  return DOI_RESOLVER_URL + doi.split("/").map(encodeURIComponent).join("/");
+}
+
 function startJobForDoi(normalizedDoi) {
-  const doiUrl = DOI_RESOLVER_URL + normalizedDoi;
+  const doiUrl = makeDoiUrl(normalizedDoi);
   jobPageCounter = 0;
   runningJobDoi = normalizedDoi;
   startJobTimeLimit(normalizedDoi);
@@ -165,29 +179,79 @@ function startCurrentListDoi() {
   return startUnsavedDoi(currentDoi);
 }
 
-// the list may be stopped or replaced while the download history is searched
+// the list may be stopped or replaced while the download folder is probed
 async function startUnsavedDoi(doi) {
   const searchedDoiList = runningDoiList;
-  const savedPdf = await findSavedPdf(doi);
+  const savedPdfPath = await findSavedPdf(doi);
   if (runningDoiList === searchedDoiList) {
-    return startOrSkipDoi(doi, savedPdf);
+    return startOrSkipDoi(doi, savedPdfPath);
   }
 }
 
-function startOrSkipDoi(doi, savedPdf) {
-  if (savedPdf === undefined) {
+function startOrSkipDoi(doi, savedPdfPath) {
+  if (savedPdfPath === undefined) {
     return startJobForDoi(doi);
   } else {
-    return skipSavedDoi(doi, savedPdf);
+    return skipSavedDoi(doi, savedPdfPath);
   }
 }
 
-// only files that Firefox saved itself are in its download history; without that history, the DOI is processed
+// Firefox forgets the extension's own downloads when it restarts, so the download folder itself is probed
 async function findSavedPdf(doi) {
-  const savedFilePaths = [makePdfFilename(doi), makeManualPdfFilename(doi)].map(createDownloadFilePath);
-  const downloadQuery = { query: [replaceSlashes(sanitizeDoi(doi))], state: "complete", exists: true };
-  const existingDownloads = await browser.downloads.search(downloadQuery).catch(() => []);
-  return existingDownloads.find((downloadItem) => savedFilePaths.some((filePath) => isSavedAs(downloadItem, filePath)));
+  const pdfFilePaths = [makePdfFilename(doi), makeManualPdfFilename(doi)].map(createDownloadFilePath);
+  const takenFilePaths = await Promise.all(pdfFilePaths.map(probeFilePath));
+  return takenFilePaths.find((takenFilePath) => takenFilePath !== null);
+}
+
+// Firefox saves an empty probe file under another name, such as with (1), when the name is taken;
+// a probe that fails counts as a free name, so the DOI is processed
+async function probeFilePath(filePath) {
+  const probeUrl = URL.createObjectURL(new Blob([]));
+  probedFileUrls.add(probeUrl);
+  try {
+    const probeOptions = { url: probeUrl, filename: filePath, conflictAction: "uniquify", saveAs: false };
+    const probeId = await browser.downloads.download(probeOptions);
+    const [probeItem] = await browser.downloads.search({ id: probeId });
+    await removeProbe(probeId);
+    return isSavedAs(probeItem, filePath) ? null : createTakenFilePath(probeItem.filename, filePath);
+  } catch {
+    return null;
+  } finally {
+    probedFileUrls.delete(probeUrl);
+    URL.revokeObjectURL(probeUrl);
+  }
+}
+
+// the probe is removed from the folder and from the list of downloads
+async function removeProbe(probeId) {
+  await waitForDownloadEnd(probeId);
+  await browser.downloads.removeFile(probeId).catch(() => {});
+  await browser.downloads.erase({ id: probeId });
+}
+
+// the listener is added before the state is read, so an end in between is not missed
+function waitForDownloadEnd(downloadId) {
+  return new Promise((resolve) => {
+    function stopWaitingAtEnd(downloadDelta) {
+      if (downloadDelta.id === downloadId && isFinishedDownload(downloadDelta)) {
+        browser.downloads.onChanged.removeListener(stopWaitingAtEnd);
+        resolve();
+      }
+    }
+    browser.downloads.onChanged.addListener(stopWaitingAtEnd);
+    browser.downloads.search({ id: downloadId })
+      .then(([downloadItem]) => stopWaitingAtEnd(createStateDelta(downloadItem)));
+  });
+}
+
+function createStateDelta(downloadItem) {
+  return { id: downloadItem.id, state: { current: downloadItem.state } };
+}
+
+// the probe's folder holds the file that took the name
+function createTakenFilePath(probeFilePath, takenFilePath) {
+  const folderEnd = Math.max(probeFilePath.lastIndexOf("/"), probeFilePath.lastIndexOf("\\"));
+  return probeFilePath.slice(0, folderEnd + 1) + readFileBasename(takenFilePath);
 }
 
 // Windows separates folders with a backslash
@@ -196,12 +260,12 @@ function isSavedAs(downloadItem, filePath) {
 }
 
 // a row after the DOI's earlier rows keeps them as they are
-function skipSavedDoi(doi, savedPdf) {
-  const savedFileName = readFileBasename(savedPdf.filename);
+function skipSavedDoi(doi, savedPdfPath) {
+  const savedFileName = readFileBasename(savedPdfPath);
   const rowNumber = self.findLastPageNumber(doi) + 1;
   self.reportStatus(`Skipped ${doi}: ${ALREADY_SAVED_REASON} as ${readDownloadFolder()}/${savedFileName}`);
   const skippedStatus = `${self.STATUS_SKIPPED}: ${ALREADY_SAVED_REASON}`;
-  self.recordSavedPdfPath(doi, rowNumber, savedPdf.filename);
+  self.recordSavedPdfPath(doi, rowNumber, savedPdfPath);
   recordProgressStage(doi, rowNumber, self.STAGE_PDF_DOWNLOAD, skippedStatus, savedFileName);
   requestDoiMetadata(doi);
   startNextListDoi(SKIPPED_DOI_PAUSE_MS);
@@ -210,7 +274,7 @@ function skipSavedDoi(doi, savedPdf) {
 // asked when a DOI has finished: Firefox holds back a robots.txt request for which both the DOI's page and
 // the metadata request to the same address are waiting; the next DOI does not wait for the metadata
 function requestDoiMetadata(doi) {
-  return self.fetchDoiMetadata(DOI_RESOLVER_URL + doi).then((metadataResult) => recordMetadataResult(doi, metadataResult));
+  return self.fetchDoiMetadata(makeDoiUrl(doi)).then((metadataResult) => recordMetadataResult(doi, metadataResult));
 }
 
 function recordMetadataResult(doi, metadataResult) {
@@ -234,7 +298,7 @@ function countDois(doiCount) {
 // a single DOI from the popup is processed as a list of one, and starting it stops a running list
 async function startDoiList(listedDois) {
   await stopDoiList();
-  const validDois = listedDois.map(sanitizeDoi).filter((normalizedDoi) => normalizedDoi !== "");
+  const validDois = listedDois.map(sanitizeDoi).filter(isValidDoi);
   const uniqueDois = [...new Set(validDois)];
   if (uniqueDois.length > 0) {
     return startUniqueDois(uniqueDois, listedDois.length - validDois.length, validDois.length - uniqueDois.length);
@@ -561,11 +625,11 @@ function collectPdfData(responseDetails, saveCollectedChunks, failTransfer) {
 }
 
 function makePdfFilename(doi) {
-  return `${replaceSlashes(sanitizeDoi(doi))}.pdf`;
+  return `${replaceUnsafeFilenameCharacters(sanitizeDoi(doi))}.pdf`;
 }
 
-function replaceSlashes(doi) {
-  return doi.replace(/\/+/g, "_");
+function replaceUnsafeFilenameCharacters(doi) {
+  return doi.replace(UNSAFE_FILENAME_CHARACTERS_PATTERN, "_");
 }
 
 async function savePdfChunks(pdfCaptureSession, responseFilter, pdfChunks, pdfFilename) {
@@ -638,11 +702,17 @@ function recordFinishedDownload(downloadDelta, downloadItem) {
   const manualCopyKey = findManualPdfCopyKey(downloadItem);
   if (manualCopyKey !== undefined) {
     recordManualDownloadOutcome(takeManualPdfCopy(manualCopyKey), downloadDelta, downloadItem);
-  } else if (downloadItem && captureSession !== null && isCaptureDownload(captureSession, downloadItem)) {
+  } else if (isArmedCaptureDownload(downloadItem)) {
     recordDownloadOutcome(captureSession, downloadDelta, downloadItem);
     finishJob(captureSession.doi, readDownloadOutcome(downloadDelta));
     endCaptureSession();
   }
+}
+
+// an empty file that probes the download folder is never a captured PDF
+function isArmedCaptureDownload(downloadItem) {
+  return downloadItem !== undefined && captureSession !== null && !probedFileUrls.has(downloadItem.url)
+    && isCaptureDownload(captureSession, downloadItem);
 }
 
 function readDownloadOutcome(downloadDelta) {
@@ -960,7 +1030,7 @@ async function saveManualPdfCopy(manualTab, responseFilter, pdfChunks) {
 }
 
 function makeManualPdfFilename(doi) {
-  return `${replaceSlashes(sanitizeDoi(doi))}${MANUAL_PDF_FILE_NAME_END}`;
+  return `${replaceUnsafeFilenameCharacters(sanitizeDoi(doi))}${MANUAL_PDF_FILE_NAME_END}`;
 }
 
 // a link that asks the browser to save the PDF, such as Springer's download button, hands the transfer over to
@@ -1061,14 +1131,15 @@ function formatTwoDigits(dateNumber) {
 // an empty name brings back the session's own folder; a new session starts with its own folder again
 function chooseDownloadFolder(requestedFolderName) {
   const folderName = requestedFolderName.trim();
-  if (isValidFolderName(folderName)) {
+  const folderNameAccepted = isValidFolderName(folderName);
+  if (folderNameAccepted) {
     chosenDownloadFolder = folderName || null;
     self.reportStatus(`Saving files in Downloads/${readDownloadFolder()}`);
   } else {
     self.reportStatus(`Cannot save files in Downloads/${folderName}: use folder names separated by /, without . or .. ` +
                       "and without the characters < > : \" \\ | ? *", true);
   }
-  return { downloadFolder: readDownloadFolder() };
+  return { downloadFolder: readDownloadFolder(), folderNameAccepted };
 }
 
 function isValidFolderName(folderName) {
@@ -1083,11 +1154,11 @@ function isValidFolderNamePart(folderNamePart) {
 const exportedBackgroundFunctions = {
   armCapture, armCaptureAndNavigate, armCaptureOnly, checkBackgroundRequest, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
-  recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
-  sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
+  recordCaptureFailure, recordContentProgress, recordDownload, replaceUnsafeFilenameCharacters, reportPdfDownloadFailure,
+  sanitizeDoi, sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
   forgetAllManualTabs, forgetManualTab, noticeManualTabResponse, watchManualTab,
   watchTabOpenedFromManualTab, saveProgressCsv, changeAttachmentToInline, isPageResponse, finishJob, stopJobTimeLimit,
-  startDoiList, stopDoiList, readDownloadFolder, chooseDownloadFolder,
+  startDoiList, stopDoiList, readDownloadFolder, chooseDownloadFolder, makeDoiUrl,
 };
 
 /* istanbul ignore next */

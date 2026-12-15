@@ -6,10 +6,10 @@ const {
   JOB_TIME_LIMIT_MS, LIST_PAUSE_MS, startDoiList, stopDoiList, readDownloadFolder, chooseDownloadFolder,
   armCapture, armCaptureAndNavigate, armCaptureOnly, checkBackgroundRequest, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
-  recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
-  sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
+  recordCaptureFailure, recordContentProgress, recordDownload, replaceUnsafeFilenameCharacters, reportPdfDownloadFailure,
+  sanitizeDoi, sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
   forgetAllManualTabs, forgetManualTab, noticeManualTabResponse, watchManualTab,
-  watchTabOpenedFromManualTab,
+  watchTabOpenedFromManualTab, makeDoiUrl,
 } = require("../src/background.functions");
 const {
   STATUS_SUCCESS, STATUS_NOT_FOUND, STATUS_ACCESS_ERROR, STATUS_SKIPPED, STATUS_PENDING,
@@ -198,7 +198,7 @@ describe("startJob", () => {
     expect(self.reportStatus).toHaveBeenCalledWith("Could not start job: no tab created", true);
   });
 
-  test("rejects a DOI that has no valid characters without opening a tab", async () => {
+  test("rejects a text that is not a DOI without opening a tab", async () => {
     // rejectInvalidDoi
     await expect(startJob("???")).rejects.toThrow('Invalid DOI: "???"');
     expect(self.reportStatus).toHaveBeenCalledWith('Could not start job: Invalid DOI: "???"', true);
@@ -246,14 +246,19 @@ describe("sanitizeDoi", () => {
       .toBe("10.1613/jair.1.20161");
   });
 
-  test("replaces other characters by single underscores", () => {
-    expect(sanitizeDoi("10.1234/a <b>"))
-      .toBe("10.1234/a_b");
+  test("keeps brackets and the other visible characters", () => {
+    expect(sanitizeDoi("10.1002/(SICI)1097-4571(199806)49:8<693::AID-ASI4>3.0.CO;2-O"))
+      .toBe("10.1002/(SICI)1097-4571(199806)49:8<693::AID-ASI4>3.0.CO;2-O");
   });
 
-  test("merges existing underscores and other characters into single underscores", () => {
-    expect(sanitizeDoi("10.1234/a__b_<c"))
-      .toBe("10.1234/a_b_c");
+  test("keeps existing underscores", () => {
+    expect(sanitizeDoi("10.1234/a__b"))
+      .toBe("10.1234/a__b");
+  });
+
+  test("replaces whitespace and control characters by single underscores", () => {
+    expect(sanitizeDoi("10.1234/a \t\u0000b"))
+      .toBe("10.1234/a_b");
   });
 
   test("removes surrounding whitespace", () => {
@@ -1465,10 +1470,27 @@ describe("makePdfFilename", () => {
   });
 });
 
-describe("replaceSlashes", () => {
+describe("replaceUnsafeFilenameCharacters", () => {
   test("replaces slashes in a DOI by underscores", () => {
-    expect(replaceSlashes("10.1613/jair.1.20161"))
+    expect(replaceUnsafeFilenameCharacters("10.1613/jair.1.20161"))
       .toBe("10.1613_jair.1.20161");
+  });
+
+  test("keeps brackets and replaces characters that Windows does not allow in file names", () => {
+    expect(replaceUnsafeFilenameCharacters("10.1002/(SICI)49:8<693::AID>3.0.CO;2-O"))
+      .toBe("10.1002_(SICI)49_8_693_AID_3.0.CO;2-O");
+  });
+});
+
+describe("makeDoiUrl", () => {
+  test("keeps brackets in the doi.org address", () => {
+    expect(makeDoiUrl("10.1016/S1090-5138(97)00014-7"))
+      .toBe("https://doi.org/10.1016/S1090-5138(97)00014-7");
+  });
+
+  test("encodes the characters that would end the path of the address", () => {
+    expect(makeDoiUrl("10.1234/a#b?c"))
+      .toBe("https://doi.org/10.1234/a%23b%3Fc");
   });
 });
 

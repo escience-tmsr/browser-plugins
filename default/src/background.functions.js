@@ -18,6 +18,12 @@ const SKIPPED_DOI_PAUSE_MS = 0;
 const ALREADY_SAVED_REASON = "already saved";
 const DOI_RESOLVER_URL = "https://doi.org/";
 const MAX_DOI_LENGTH = 100;
+// DOIs may contain any visible character, such as the brackets in 10.1016/S1090-5138(97)00014-7
+const INVISIBLE_CHARACTERS_PATTERN = /[\s\p{C}]+/gu;
+// a DOI consists of a prefix starting with 10. and a suffix, separated by a slash
+const DOI_SYNTAX_PATTERN = /^10\.[^/]+\/./;
+// slashes would create subfolders, and the other characters are not allowed in Windows file names
+const UNSAFE_FILENAME_CHARACTERS_PATTERN = /[/\\<>:"|?*]+/g;
 const SEARCH_PHRASES = ["PDF", "download"];
 const FIRST_PAGE_NUMBER = 1;
 const PROGRESS_STAGE_PAGE = "page";
@@ -50,7 +56,7 @@ const SESSION_FOLDER_NAME = createSessionFolderName(new Date());
 function startJob(doi) {
   self.reportStatus("Entering startJob");
   const normalizedDoi = sanitizeDoi(doi);
-  if (normalizedDoi) {
+  if (isValidDoi(normalizedDoi)) {
     return startDoiList([normalizedDoi]);
   } else {
     return rejectInvalidDoi(doi);
@@ -62,13 +68,21 @@ function sanitizeDoi(doi) {
     .trim()
     .replace(/^doi:\s*/i, "")
     .replace(/^(https?:\/\/)?doi.org\//i, "")
-    .replace(/[^a-z0-9./-]+/gi, "_")
-    .replace(/^_+|_+$/g, "")
+    .replace(INVISIBLE_CHARACTERS_PATTERN, "_")
     .slice(0, MAX_DOI_LENGTH);
 }
 
+function isValidDoi(normalizedDoi) {
+  return DOI_SYNTAX_PATTERN.test(normalizedDoi);
+}
+
+// characters such as # and ? in older DOIs would otherwise end the path of the doi.org address
+function makeDoiUrl(doi) {
+  return DOI_RESOLVER_URL + doi.split("/").map(encodeURIComponent).join("/");
+}
+
 function startJobForDoi(normalizedDoi) {
-  const doiUrl = DOI_RESOLVER_URL + normalizedDoi;
+  const doiUrl = makeDoiUrl(normalizedDoi);
   jobPageCounter = 0;
   runningJobDoi = normalizedDoi;
   startJobTimeLimit(normalizedDoi);
@@ -260,7 +274,7 @@ function skipSavedDoi(doi, savedPdfPath) {
 // asked when a DOI has finished: Firefox holds back a robots.txt request for which both the DOI's page and
 // the metadata request to the same address are waiting; the next DOI does not wait for the metadata
 function requestDoiMetadata(doi) {
-  return self.fetchDoiMetadata(DOI_RESOLVER_URL + doi).then((metadataResult) => recordMetadataResult(doi, metadataResult));
+  return self.fetchDoiMetadata(makeDoiUrl(doi)).then((metadataResult) => recordMetadataResult(doi, metadataResult));
 }
 
 function recordMetadataResult(doi, metadataResult) {
@@ -284,7 +298,7 @@ function countDois(doiCount) {
 // a single DOI from the popup is processed as a list of one, and starting it stops a running list
 async function startDoiList(listedDois) {
   await stopDoiList();
-  const validDois = listedDois.map(sanitizeDoi).filter((normalizedDoi) => normalizedDoi !== "");
+  const validDois = listedDois.map(sanitizeDoi).filter(isValidDoi);
   const uniqueDois = [...new Set(validDois)];
   if (uniqueDois.length > 0) {
     return startUniqueDois(uniqueDois, listedDois.length - validDois.length, validDois.length - uniqueDois.length);
@@ -611,11 +625,11 @@ function collectPdfData(responseDetails, saveCollectedChunks, failTransfer) {
 }
 
 function makePdfFilename(doi) {
-  return `${replaceSlashes(sanitizeDoi(doi))}.pdf`;
+  return `${replaceUnsafeFilenameCharacters(sanitizeDoi(doi))}.pdf`;
 }
 
-function replaceSlashes(doi) {
-  return doi.replace(/\/+/g, "_");
+function replaceUnsafeFilenameCharacters(doi) {
+  return doi.replace(UNSAFE_FILENAME_CHARACTERS_PATTERN, "_");
 }
 
 async function savePdfChunks(pdfCaptureSession, responseFilter, pdfChunks, pdfFilename) {
@@ -1016,7 +1030,7 @@ async function saveManualPdfCopy(manualTab, responseFilter, pdfChunks) {
 }
 
 function makeManualPdfFilename(doi) {
-  return `${replaceSlashes(sanitizeDoi(doi))}${MANUAL_PDF_FILE_NAME_END}`;
+  return `${replaceUnsafeFilenameCharacters(sanitizeDoi(doi))}${MANUAL_PDF_FILE_NAME_END}`;
 }
 
 // a link that asks the browser to save the PDF, such as Springer's download button, hands the transfer over to
@@ -1140,11 +1154,11 @@ function isValidFolderNamePart(folderNamePart) {
 const exportedBackgroundFunctions = {
   armCapture, armCaptureAndNavigate, armCaptureOnly, checkBackgroundRequest, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
-  recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
-  sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
+  recordCaptureFailure, recordContentProgress, recordDownload, replaceUnsafeFilenameCharacters, reportPdfDownloadFailure,
+  sanitizeDoi, sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
   forgetAllManualTabs, forgetManualTab, noticeManualTabResponse, watchManualTab,
   watchTabOpenedFromManualTab, saveProgressCsv, changeAttachmentToInline, isPageResponse, finishJob, stopJobTimeLimit,
-  startDoiList, stopDoiList, readDownloadFolder, chooseDownloadFolder,
+  startDoiList, stopDoiList, readDownloadFolder, chooseDownloadFolder, makeDoiUrl,
 };
 
 /* istanbul ignore next */

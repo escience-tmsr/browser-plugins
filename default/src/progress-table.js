@@ -35,9 +35,9 @@ const STAGE_SUMMARY_CLASS = "stage-summary";
 
 const progressTableRows = new Map();
 
-function recordStage(doi, pageCounter, stageName, stageStatus, stageResult) {
+function recordStage(doi, pageNumber, stageName, stageStatus, stageResult) {
   if (STAGE_NAMES.includes(stageName)) {
-    const row = findOrCreateRow(doi, pageCounter);
+    const row = findOrCreateRow(doi, pageNumber);
     row.stageStatuses[stageName] = stageStatus;
     row.stageResults[stageName] = stageResult;
   } else {
@@ -51,20 +51,20 @@ function renderProgressTableHtml() {
   return `<table><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table>`;
 }
 
-function findOrCreateRow(doi, pageCounter) {
-  const rowKey = createRowKey(doi, pageCounter);
+function findOrCreateRow(doi, pageNumber) {
+  const rowKey = createRowKey(doi, pageNumber);
   if (!progressTableRows.has(rowKey)) {
-    progressTableRows.set(rowKey, createEmptyRow(doi, pageCounter));
+    progressTableRows.set(rowKey, createEmptyRow(doi, pageNumber));
   }
   return progressTableRows.get(rowKey);
 }
 
-function createRowKey(doi, pageCounter) {
-  return `${doi}#${pageCounter}`;
+function createRowKey(doi, pageNumber) {
+  return `${doi}#${pageNumber}`;
 }
 
-function createEmptyRow(doi, pageCounter) {
-  return { doi, pageCounter, stageStatuses: createEmptyStageValues(), stageResults: createEmptyStageValues() };
+function createEmptyRow(doi, pageNumber) {
+  return { doi, pageNumber, stageStatuses: createEmptyStageValues(), stageResults: createEmptyStageValues() };
 }
 
 function createEmptyStageValues() {
@@ -73,7 +73,7 @@ function createEmptyStageValues() {
 
 function renderRowHtml(row) {
   const stageCells = STAGE_NAMES.map((stageName) => renderStageCell(row.stageStatuses[stageName], row.stageResults[stageName]));
-  const rowCells = [renderCell(row.doi), renderCell(String(row.pageCounter)), ...stageCells].join("");
+  const rowCells = [renderCell(row.doi), renderCell(String(row.pageNumber)), ...stageCells].join("");
   return `<tr>${rowCells}</tr>`;
 }
 

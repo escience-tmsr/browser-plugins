@@ -32,7 +32,7 @@ function countBodyRows() {
 }
 
 describe("recordStage", () => {
-  test("reuses the row for the same doi and page counter", () => {
+  test("reuses the row for the same doi and page number", () => {
     progress.recordStage(DOI, PAGE_NBR_1, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
     progress.recordStage(DOI, PAGE_NBR_1, STAGE_PDF_LINK, STATUS_SUCCESS, PDF_URL);
     expect(countBodyRows()).toBe(PAGE_NBR_1);
@@ -44,7 +44,7 @@ describe("recordStage", () => {
     expect(countBodyRows()).toBe(PAGE_NBR_2);
   });
 
-  test("gives the same page counter of different dois separate rows", () => {
+  test("gives the same page number of different dois separate rows", () => {
     progress.recordStage("10.1/a", PAGE_NBR_1, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, "http://a");
     progress.recordStage("10.1/b", PAGE_NBR_1, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, "http://b");
     expect(countBodyRows()).toBe(2);

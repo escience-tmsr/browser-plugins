@@ -17,18 +17,16 @@ const STATUS_WORD_PATTERN = /^[A-Z_]+/;
 
 const STAGE_PUBLISHER_PAGE = "publisherPage";
 const STAGE_PDF_LINK = "pdfLink";
-const STAGE_PDF_CAPTURE = "pdfCapture";
 const STAGE_PDF_DOWNLOAD = "pdfDownload";
 
 const STAGE_COLUMN_NAMES = {
-  [STAGE_PUBLISHER_PAGE]: "publisher page",
-  [STAGE_PDF_LINK]: "pdf link",
-  [STAGE_PDF_CAPTURE]: "pdf capture",
+  [STAGE_PUBLISHER_PAGE]: "publisher page access",
+  [STAGE_PDF_LINK]: "pdf link search",
   [STAGE_PDF_DOWNLOAD]: "pdf download",
 };
 const STAGE_NAMES = Object.keys(STAGE_COLUMN_NAMES);
 
-const COLUMN_NAMES = ["DOI", "page #", ...Object.values(STAGE_COLUMN_NAMES)];
+const COLUMN_NAMES = ["DOI", "attempt #", ...Object.values(STAGE_COLUMN_NAMES)];
 const STATUS_RESULT_SEPARATOR = ": ";
 const STATUS_WITH_EXPLANATION_PATTERN = /^([A-Z_]+): (.+)$/s;
 const STAGE_SUMMARY_CLASS = "stage-summary";
@@ -279,7 +277,6 @@ const exported = {
   STATUS_PENDING,
   STAGE_PUBLISHER_PAGE,
   STAGE_PDF_LINK,
-  STAGE_PDF_CAPTURE,
   STAGE_PDF_DOWNLOAD,
   findLastPageNumber,
   recordClickedLink,

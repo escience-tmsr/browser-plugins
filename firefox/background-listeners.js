@@ -96,7 +96,7 @@ function markPdfDetected(pdfUrl) {
   clearTimeout(captureSession.timeoutId);
   self.stopJobTimeLimit();
   self.reportStatus("PDF response detected; capturing…");
-  self.recordCapture(captureSession, self.STATUS_SUCCESS, pdfUrl);
+  self.recordArrivingPdf(captureSession, pdfUrl);
 }
 
 function handleMessage(message, sender) {

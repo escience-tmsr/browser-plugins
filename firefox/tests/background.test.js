@@ -7,16 +7,16 @@ const {
   armCapture, armCaptureAndNavigate, armCaptureOnly, checkBackgroundRequest, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
   recordCaptureFailure, recordContentProgress, recordDownload, replaceUnsafeFilenameCharacters, reportPdfDownloadFailure,
-  sanitizeDoi, sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
+  recordArrivingPdf, sanitizeDoi, sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
   forgetAllManualTabs, forgetManualTab, noticeManualTabResponse, watchManualTab,
   watchTabOpenedFromManualTab, makeDoiUrl,
 } = require("../src/background.functions");
 const {
   STATUS_SUCCESS, STATUS_NOT_FOUND, STATUS_ACCESS_ERROR, STATUS_SKIPPED, STATUS_PENDING,
-  STAGE_PUBLISHER_PAGE, STAGE_PDF_LINK, STAGE_PDF_CAPTURE, STAGE_PDF_DOWNLOAD,
+  STAGE_PUBLISHER_PAGE, STAGE_PDF_LINK, STAGE_PDF_DOWNLOAD,
 } = require("../src/progress-table");
 const STATUS_CONSTANTS = { STATUS_SUCCESS, STATUS_NOT_FOUND, STATUS_ACCESS_ERROR, STATUS_SKIPPED, STATUS_PENDING };
-const STAGE_CONSTANTS = { STAGE_PUBLISHER_PAGE, STAGE_PDF_LINK, STAGE_PDF_CAPTURE, STAGE_PDF_DOWNLOAD };
+const STAGE_CONSTANTS = { STAGE_PUBLISHER_PAGE, STAGE_PDF_LINK, STAGE_PDF_DOWNLOAD };
 
 const DOI = "10.1234/doi";
 const DOI_URL = "https://doi.org/" + DOI;
@@ -40,6 +40,7 @@ const DOWNLOADS_PATH = "/home/user/Downloads";
 const PROBE_URL = "blob:moz-extension://extension-id/probe";
 
 function mockOtherBackgroundScripts() {
+  const recordedStageCells = new Map();
   global.self = {
     ...STATUS_CONSTANTS,
     ...STAGE_CONSTANTS,
@@ -51,7 +52,11 @@ function mockOtherBackgroundScripts() {
     recordClickedLink: jest.fn(),
     recordDoiMetadata: jest.fn(),
     recordSavedPdfPath: jest.fn(),
-    recordStage: jest.fn(),
+    // recordProgressStage and readArrivedPdfUrl: a progress table that holds the recorded cells
+    recordStage: jest.fn((doi, pageNumber, stageName, stageStatus, stageResult) =>
+      recordedStageCells.set(`${doi}/${pageNumber}/${stageName}`, { stageStatus, stageResult })),
+    readStageCells: jest.fn((doi, pageNumber, stageName) =>
+      recordedStageCells.get(`${doi}/${pageNumber}/${stageName}`) ?? null),
     renderProgressTableHtml: jest.fn().mockReturnValue(PROGRESS_TABLE_HTML),
     reportStatus: jest.fn(),
   };
@@ -466,7 +471,7 @@ describe("armCapture", () => {
     jest.runAllTimers();
     // startCaptureTimeout / handleCaptureTimeout / recordCaptureFailure / recordCapture / recordProgressStage
     expect(self.recordStage).toHaveBeenCalledWith(
-      DOI, 1, STAGE_PDF_CAPTURE, expect.stringMatching(`^${STATUS_ACCESS_ERROR}: Access denied`), expectedUrl);
+      DOI, 1, STAGE_PDF_DOWNLOAD, expect.stringMatching(`^${STATUS_ACCESS_ERROR}: Access denied`), expectedUrl);
   });
 
   test("a capture without any PDF response is recorded as not found", () => {
@@ -474,7 +479,7 @@ describe("armCapture", () => {
     jest.runAllTimers();
     // startCaptureTimeout / handleCaptureTimeout / recordCaptureFailure / recordCapture / recordProgressStage
     expect(self.recordStage).toHaveBeenCalledWith(
-      DOI, 1, STAGE_PDF_CAPTURE, expect.stringMatching(`^${STATUS_NOT_FOUND}: No PDF response`), expectedUrl);
+      DOI, 1, STAGE_PDF_DOWNLOAD, expect.stringMatching(`^${STATUS_NOT_FOUND}: No PDF response`), expectedUrl);
   });
 
   test("a failed capture without any known url is recorded with an empty url", () => {
@@ -482,7 +487,7 @@ describe("armCapture", () => {
     jest.runAllTimers();
     // startCaptureTimeout / handleCaptureTimeout / recordCaptureFailure / recordCapture / recordProgressStage
     expect(self.recordStage).toHaveBeenCalledWith(
-      DOI, 1, STAGE_PDF_CAPTURE, expect.stringMatching(`^${STATUS_NOT_FOUND}`), "");
+      DOI, 1, STAGE_PDF_DOWNLOAD, expect.stringMatching(`^${STATUS_NOT_FOUND}`), "");
   });
 
   test("each capture of a job gets the next page number", () => {
@@ -508,15 +513,27 @@ describe("armCapture", () => {
     previousSession.lastMainUrl = LANDING_URL;
     armCapture(DOI, TAB_ID, expectedUrl);
     // closePreviousCapture / recordStoppedCapture / recordCapture / recordProgressStage
-    expect(self.recordStage).toHaveBeenCalledWith(DOI, previousSession.pageNumber, STAGE_PDF_CAPTURE,
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, previousSession.pageNumber, STAGE_PDF_DOWNLOAD,
       `${STATUS_SKIPPED}: capture stopped by new capture on page ${previousSession.pageNumber + 1}`, LANDING_URL);
   });
 
-  test("a new capture does not overwrite a previous capture that saw a PDF", () => {
+  test("a new capture records a previous capture whose PDF was not saved as skipped, with the PDF's address", () => {
     armCapture(DOI, TAB_ID, expectedUrl);
-    global.captureSession.sawPdf = true;
+    const previousSession = global.captureSession;
+    // markPdfDetected: a PDF that the page loads by itself
+    recordArrivingPdf(previousSession, BLOCKED_URL);
     armCapture(DOI, TAB_ID, expectedUrl);
-    // closePreviousCapture / recordStoppedCapture / recordCapture / recordProgressStage
+    // closePreviousCapture / recordStoppedCapture / readArrivedPdfUrl / recordCapture / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, previousSession.pageNumber, STAGE_PDF_DOWNLOAD,
+      `${STATUS_SKIPPED}: capture stopped by new capture on page ${previousSession.pageNumber + 1}`, BLOCKED_URL);
+  });
+
+  test("a new capture does not overwrite a previous capture that saved its PDF", () => {
+    armCapture(DOI, TAB_ID, expectedUrl);
+    recordDownload(global.captureSession, STATUS_SUCCESS, PDF_FILENAME);
+    self.recordStage.mockClear();
+    armCapture(DOI, TAB_ID, expectedUrl);
+    // closePreviousCapture / recordStoppedCapture
     expect(self.recordStage).not.toHaveBeenCalled();
   });
 
@@ -542,9 +559,18 @@ describe("recordCapture", () => {
     recordCapture(OTHER_SESSION, STATUS_SUCCESS, PDF_URL);
     // recordProgressStage
     expect(self.recordStage).toHaveBeenCalledWith(
-      OTHER_SESSION.doi, OTHER_SESSION.pageNumber, STAGE_PDF_CAPTURE, STATUS_SUCCESS, PDF_URL);
+      OTHER_SESSION.doi, OTHER_SESSION.pageNumber, STAGE_PDF_DOWNLOAD, STATUS_SUCCESS, PDF_URL);
     // recordProgressStage / sendProgressUpdate
     expect(browser.runtime.sendMessage).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("recordArrivingPdf", () => {
+  test("shows the PDF's address as pending in the download stage of the session's row", () => {
+    recordArrivingPdf(OTHER_SESSION, BLOCKED_URL);
+    // recordCapture / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(
+      OTHER_SESSION.doi, OTHER_SESSION.pageNumber, STAGE_PDF_DOWNLOAD, `${STATUS_PENDING}: PDF arriving`, BLOCKED_URL);
   });
 });
 
@@ -578,7 +604,7 @@ describe("recordCaptureFailure", () => {
     recordCaptureFailure(OTHER_SESSION, STATUS_ACCESS_ERROR, REASON, PDF_URL);
     // recordCapture / recordProgressStage
     expect(self.recordStage).toHaveBeenCalledWith(
-      OTHER_SESSION.doi, OTHER_SESSION.pageNumber, STAGE_PDF_CAPTURE, `${STATUS_ACCESS_ERROR}: ${REASON}`, PDF_URL);
+      OTHER_SESSION.doi, OTHER_SESSION.pageNumber, STAGE_PDF_DOWNLOAD, `${STATUS_ACCESS_ERROR}: ${REASON}`, PDF_URL);
     // reportPdfDownloadFailure
     expectPdfDownloadFailureReported(REASON);
   });
@@ -796,13 +822,13 @@ describe("the time limit of a job", () => {
     global.captureSession = { doi: DOI, pageNumber: 2, sawPdf: false };
     jest.advanceTimersByTime(JOB_TIME_LIMIT_MS);
     // startJobForDoi / startJobTimeLimit / handleJobTimeLimit / recordReachedTimeLimit / recordProgressStage
-    expect(self.recordStage).toHaveBeenCalledWith(DOI, 2, STAGE_PDF_CAPTURE, TIME_LIMIT_STATUS, null);
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, 2, STAGE_PDF_DOWNLOAD, TIME_LIMIT_STATUS, null);
   });
 
   test("records nothing in a row whose stages have all finished", async () => {
     const finishedCells = { stageStatus: STATUS_SUCCESS, stageResult: null };
     mockStageCells({ [`1/${STAGE_PUBLISHER_PAGE}`]: finishedCells, [`1/${STAGE_PDF_LINK}`]: finishedCells,
-                     [`1/${STAGE_PDF_CAPTURE}`]: finishedCells, [`1/${STAGE_PDF_DOWNLOAD}`]: finishedCells });
+                     [`1/${STAGE_PDF_DOWNLOAD}`]: finishedCells });
     await startJobWithLoadedPage();
     jest.advanceTimersByTime(JOB_TIME_LIMIT_MS);
     // startJobForDoi / startJobTimeLimit / handleJobTimeLimit / recordReachedTimeLimit / recordProgressStage
@@ -1404,12 +1430,13 @@ describe("processIncomingPdfData", () => {
     global.captureSession = SAVE_SESSION;
     // savePdfChunks / downloadAsFile
     global.browser.downloads.download = jest.fn().mockRejectedValue(new Error(SAVE_ERROR));
+    recordArrivingPdf(global.captureSession, BLOCKED_URL);
     processIncomingPdfData(global.captureSession, { requestId: "req-5" });
     global.captureSession = null;  // a later event may already have ended the session
     await fakeFilter.onstop();
-    // savePdfChunks / failPdfDownload / recordDownload / recordProgressStage
+    // savePdfChunks / failPdfDownload / readArrivedPdfUrl / recordDownload / recordProgressStage
     expect(self.recordStage).toHaveBeenCalledWith(SAVE_SESSION.doi, SAVE_SESSION.pageNumber, STAGE_PDF_DOWNLOAD,
-      `${STATUS_ACCESS_ERROR}: Saving PDF failed: ${SAVE_ERROR}`, PDF_FILENAME);
+      `${STATUS_ACCESS_ERROR}: Saving PDF failed: ${SAVE_ERROR}`, BLOCKED_URL);
   });
 
   test("a failed save ends the capture", async () => {
@@ -1426,13 +1453,14 @@ describe("processIncomingPdfData", () => {
     const TRANSFER_SESSION = { doi: DOI, pageNumber: 2 };
     const TRANSFER_ERROR = "Channel redirected";
     global.captureSession = TRANSFER_SESSION;
+    recordArrivingPdf(global.captureSession, BLOCKED_URL);
     processIncomingPdfData(global.captureSession, { requestId: "req-7" });
     fakeFilter.error = TRANSFER_ERROR;
     fakeFilter.onerror();
     const transferReason = `PDF transfer stopped: ${TRANSFER_ERROR}`;
-    // failBrokenTransfer / failPdfDownload / recordDownload / recordProgressStage
+    // failBrokenTransfer / failPdfDownload / readArrivedPdfUrl / recordDownload / recordProgressStage
     expect(self.recordStage).toHaveBeenCalledWith(TRANSFER_SESSION.doi, TRANSFER_SESSION.pageNumber, STAGE_PDF_DOWNLOAD,
-      `${STATUS_ACCESS_ERROR}: ${transferReason}`, PDF_FILENAME);
+      `${STATUS_ACCESS_ERROR}: ${transferReason}`, BLOCKED_URL);
     // failBrokenTransfer / failPdfDownload / reportPdfDownloadFailure
     expectPdfDownloadFailureReported(transferReason);
     // failBrokenTransfer / failPdfDownload / endCaptureSession
@@ -1523,8 +1551,6 @@ describe("processDownloadChange", () => {
     global.browser.downloads = { search: jest.fn().mockResolvedValue([downloadItem()]) };
     global.captureSession = { doi: DOI, pageNumber: 1, lastMainUrl: PDF_URL };
     mockStorage({});
-    // recordFinishedDownload / recordManualDownloadOutcome / startManualRow
-    self.readStageCells = jest.fn().mockReturnValue(null);
   });
 
   test("records a saved copy of a PDF found by hand in its row, also while a capture is armed", async () => {
@@ -1545,11 +1571,13 @@ describe("processDownloadChange", () => {
 
   test("records an interrupted copy of a PDF found by hand as failed", async () => {
     global.manualPdfCopies.set(PDF_URL, createManualTab());
+    // copyManualPdf / recordViewedManualPdf: the PDF was viewed by hand
+    self.recordStage(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_DOWNLOAD, `${STATUS_PENDING}: viewed by hand`, PDF_URL);
     browser.downloads.search.mockResolvedValue([downloadItem({ error: CANCELLED })]);
     await processDownloadChange(stateChange("interrupted"));
-    // recordFinishedDownload / recordManualDownloadOutcome / recordInterruptedDownload / recordDownload / recordProgressStage
+    // recordFinishedDownload / recordManualDownloadOutcome / recordInterruptedDownload / readArrivedPdfUrl / recordDownload
     expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_DOWNLOAD,
-      `${STATUS_ACCESS_ERROR}: Download interrupted (${CANCELLED})`, PDF_FILENAME);
+      `${STATUS_ACCESS_ERROR}: Download interrupted (${CANCELLED})`, PDF_URL);
   });
 
   test("records the repeated download of a PDF found by hand, known by its number", async () => {
@@ -1592,12 +1620,13 @@ describe("processDownloadChange", () => {
   });
 
   test("readInterruptReason option 1: an interrupted download is recorded as failed with its reason, and ends the capture", async () => {
+    recordArrivingPdf(global.captureSession, PDF_URL);
     browser.downloads.search.mockResolvedValue([downloadItem({ error: CANCELLED })]);
     await processDownloadChange(stateChange("interrupted"));
     const interruptReason = `Download interrupted (${CANCELLED})`;
-    // recordFinishedDownload / recordDownloadOutcome / recordInterruptedDownload / recordDownload / recordProgressStage
+    // recordFinishedDownload / recordDownloadOutcome / recordInterruptedDownload / readArrivedPdfUrl / recordDownload
     expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PDF_DOWNLOAD,
-      `${STATUS_ACCESS_ERROR}: ${interruptReason}`, PDF_FILENAME);
+      `${STATUS_ACCESS_ERROR}: ${interruptReason}`, PDF_URL);
     // recordFinishedDownload / recordDownloadOutcome / recordInterruptedDownload / reportPdfDownloadFailure
     expectPdfDownloadFailureReported(`Download interrupted \\(${CANCELLED}\\)`);
     // recordFinishedDownload / recordDownloadOutcome / recordCompletedDownload
@@ -1693,7 +1722,7 @@ describe("checkPageRequest", () => {
     expect(self.reportStatus).toHaveBeenCalledWith(`🚫 Not visiting ${BLOCKED_URL}: ${ROBOTS_BLOCK_REASON}`, true);
   });
 
-  test("records a block of a waiting capture in its capture stage and ends the capture", async () => {
+  test("records a block of a waiting capture in its download stage and ends the capture", async () => {
     jest.useFakeTimers();
     const captureTimeoutHandler = jest.fn();
     const captureTimeoutId = setTimeout(captureTimeoutHandler, CAPTURE_TIMEOUT_MS);
@@ -1702,18 +1731,18 @@ describe("checkPageRequest", () => {
     jest.advanceTimersByTime(CAPTURE_TIMEOUT_MS);
     // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / recordCaptureBlock / recordCaptureFailure /
     // recordCapture / recordProgressStage
-    expect(self.recordStage).toHaveBeenCalledWith(DOI, CAPTURE_PAGE_NUMBER, STAGE_PDF_CAPTURE, BLOCK_STATUS, BLOCKED_URL);
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, CAPTURE_PAGE_NUMBER, STAGE_PDF_DOWNLOAD, BLOCK_STATUS, BLOCKED_URL);
     // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / recordCaptureBlock
     expect(captureTimeoutHandler).not.toHaveBeenCalled();
     // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / recordCaptureBlock / endCaptureSession
     expect(global.captureSession).toBeNull();
   });
 
-  test("records a block of a request that a page started in the capture stage of that page's row", async () => {
+  test("records a block of a request that a page started in the download stage of that page's row", async () => {
     global.jobPageCounter = 1;
     await checkPageRequest({ ...BLOCKED_REQUEST, originUrl: "https://linkinghub.example/retrieve/1" });
     // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / recordProgressStage
-    expect(self.recordStage).toHaveBeenCalledWith(DOI, 2, STAGE_PDF_CAPTURE, BLOCK_STATUS, BLOCKED_URL);
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, 2, STAGE_PDF_DOWNLOAD, BLOCK_STATUS, BLOCKED_URL);
     expect(self.recordStage).toHaveBeenCalledTimes(1);
   });
 
@@ -1722,7 +1751,7 @@ describe("checkPageRequest", () => {
     global.captureSession = finishedSession;
     await checkPageRequest({ ...BLOCKED_REQUEST, originUrl: "https://publisher.example/pdf/1.pdf" });
     // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / recordProgressStage
-    expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PDF_CAPTURE, BLOCK_STATUS, BLOCKED_URL);
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, 1, STAGE_PDF_DOWNLOAD, BLOCK_STATUS, BLOCKED_URL);
     expect(global.captureSession).toBe(finishedSession);
   });
 
@@ -1972,8 +2001,10 @@ describe("noticeManualTabResponse", () => {
   }
 
   function mockStageCells(stageCellsByRowAndStage) {
-    // copyManualPdf / startManualRow
-    self.readStageCells = jest.fn((doi, pageNumber, stageName) => stageCellsByRowAndStage[`${pageNumber}/${stageName}`] ?? null);
+    // copyManualPdf / startManualRow, and the cells recorded during the test
+    const readRecordedStageCells = self.readStageCells;
+    self.readStageCells = jest.fn((doi, pageNumber, stageName) =>
+      stageCellsByRowAndStage[`${pageNumber}/${stageName}`] ?? readRecordedStageCells(doi, pageNumber, stageName));
   }
 
   beforeEach(() => {
@@ -2005,8 +2036,9 @@ describe("noticeManualTabResponse", () => {
     await expect(noticeManualTabResponse(createPdfResponseDetails())).resolves.toBeUndefined();
     // noticeManualPdfResponse / copyManualPdf / startManualRow / recordManualPublisherPage / recordProgressStage
     expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PUBLISHER_URL);
-    // noticeManualPdfResponse / copyManualPdf / recordProgressStage
-    expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_CAPTURE, `${STATUS_SUCCESS}: viewed by hand`, VIEWER_PDF_URL);
+    // noticeManualPdfResponse / copyManualPdf / recordViewedManualPdf / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_DOWNLOAD,
+      `${STATUS_PENDING}: viewed by hand`, VIEWER_PDF_URL);
   });
 
   test("starts the new row with the clicked address when the clicked row's publisher page was not reached", async () => {
@@ -2056,7 +2088,7 @@ describe("noticeManualTabResponse", () => {
     await fakeFilter.onstop();
     // noticeManualPdfResponse / copyManualPdf / collectPdfData / saveManualPdfCopy / failManualPdfCopy / recordDownload / recordProgressStage
     expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_DOWNLOAD,
-      `${STATUS_ACCESS_ERROR}: Saving PDF failed: disk full`, MANUAL_PDF_FILE_NAME);
+      `${STATUS_ACCESS_ERROR}: Saving PDF failed: disk full`, VIEWER_PDF_URL);
     // noticeManualPdfResponse / copyManualPdf / collectPdfData / saveManualPdfCopy
     expect(global.manualPdfCopies.size).toBe(0);
   });
@@ -2077,8 +2109,10 @@ describe("noticeManualTabResponse", () => {
       self.checkRobotsAccess = jest.fn().mockResolvedValue({ accessAllowed, blockReason });
     }
 
+    // the PDF's arrival in the tab is not counted
     function countDownloadStageRecords() {
-      return self.recordStage.mock.calls.filter(([, , stageName]) => stageName === STAGE_PDF_DOWNLOAD).length;
+      return self.recordStage.mock.calls.filter(([, , stageName, stageStatus]) =>
+        stageName === STAGE_PDF_DOWNLOAD && !stageStatus.startsWith(STATUS_PENDING)).length;
     }
 
     test("downloads the PDF's address again into the download folder when robots.txt allows it", async () => {
@@ -2119,7 +2153,7 @@ describe("noticeManualTabResponse", () => {
       expect(self.checkRobotsAccess).toHaveBeenCalledTimes(1);
       // handleBrokenManualTransfer / failManualPdfCopy / recordDownload / recordProgressStage
       expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_DOWNLOAD,
-        `${STATUS_ACCESS_ERROR}: PDF transfer stopped: ${TRANSFER_ERROR}`, MANUAL_PDF_FILE_NAME);
+        `${STATUS_ACCESS_ERROR}: PDF transfer stopped: ${TRANSFER_ERROR}`, VIEWER_PDF_URL);
       // handleBrokenManualTransfer / failManualPdfCopy / reportPdfDownloadFailure
       expectPdfDownloadFailureReported(`PDF transfer stopped: ${TRANSFER_ERROR}`);
     });
@@ -2131,7 +2165,7 @@ describe("noticeManualTabResponse", () => {
       await breakOffTransfer();
       // handleBrokenManualTransfer / repeatManualPdfDownload / downloadManualPdfAgain / failManualPdfCopy / recordDownload
       expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_DOWNLOAD,
-        `${STATUS_ACCESS_ERROR}: Downloading the PDF again failed: Invalid filename`, MANUAL_PDF_FILE_NAME);
+        `${STATUS_ACCESS_ERROR}: Downloading the PDF again failed: Invalid filename`, VIEWER_PDF_URL);
     });
 
     test("keeps the success of a copy that was saved before, and only logs the broken transfer", async () => {
@@ -2140,6 +2174,9 @@ describe("noticeManualTabResponse", () => {
       const savedCopyCells = { stageStatus: `${STATUS_SUCCESS}: downloaded by hand` };
       mockStageCells({ [`${MANUAL_PAGE_LABEL}/${STAGE_PDF_DOWNLOAD}`]: savedCopyCells });
       await breakOffTransfer();
+      // copyManualPdf / recordViewedManualPdf
+      expect(self.recordStage).not.toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_DOWNLOAD,
+        `${STATUS_PENDING}: viewed by hand`, VIEWER_PDF_URL);
       expect(countDownloadStageRecords()).toBe(0);
       expect(self.checkRobotsAccess).not.toHaveBeenCalled();
       // handleBrokenManualTransfer

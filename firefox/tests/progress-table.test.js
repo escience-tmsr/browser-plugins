@@ -24,7 +24,6 @@ const {
   STATUS_PENDING,
   STAGE_PUBLISHER_PAGE,
   STAGE_PDF_LINK,
-  STAGE_PDF_CAPTURE,
   STAGE_PDF_DOWNLOAD,
 } = require("../src/progress-table");
 
@@ -67,13 +66,6 @@ describe("recordStage", () => {
     const tableRow = progressTable.findOrCreateRow(DOI, FIRST_PAGE_NUMBER);
     expect(tableRow.stageStatuses[STAGE_PDF_LINK]).toBe(STATUS_SUCCESS);
     expect(tableRow.stageResults[STAGE_PDF_LINK]).toBe(PDF_URL);
-  });
-
-  test("sets the status and result of the pdf capture stage", () => {
-    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PDF_CAPTURE, `${STATUS_ACCESS_ERROR}: paywall`, PDF_URL);
-    const tableRow = progressTable.findOrCreateRow(DOI, FIRST_PAGE_NUMBER);
-    expect(tableRow.stageStatuses[STAGE_PDF_CAPTURE]).toBe(`${STATUS_ACCESS_ERROR}: paywall`);
-    expect(tableRow.stageResults[STAGE_PDF_CAPTURE]).toBe(PDF_URL);
   });
 
   test("sets the status and result of the pdf download stage", () => {
@@ -371,8 +363,8 @@ describe("renderProgressTableHtml", () => {
     expect(tableHtml).toContain("<thead>");
     expect(tableHtml).toContain("<tbody></tbody>");
     expect(tableHtml).toContain(
-      "<thead><tr><th>DOI</th><th>page #</th><th>publisher page</th><th>pdf link</th>" +
-      "<th>pdf capture</th><th>pdf download</th></tr></thead>");
+      "<thead><tr><th>DOI</th><th>attempt #</th><th>publisher page access</th><th>pdf link search</th>" +
+      "<th>pdf download</th></tr></thead>");
   });
 
   test("renders one row per recorded (doi, page) pair", () => {
@@ -481,7 +473,7 @@ describe("renderProgressTableHtml", () => {
     // renderRowHtml / renderStageCell
     expect(tableHtml).not.toContain("status-failed");
     expect(tableHtml).not.toContain("status-skipped");
-    expect(tableHtml).toContain("<td></td><td></td><td></td></tr>");
+    expect(tableHtml).toContain("<td></td><td></td></tr>");
   });
 
   test("colors a STATUS_SUCCESS status and its result cell status-success", () => {
@@ -493,7 +485,8 @@ describe("renderProgressTableHtml", () => {
 
   test("colors NOT_FOUND and ACCESS_ERROR (with a reason suffix) as status-failed", () => {
     progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PDF_LINK, STATUS_NOT_FOUND, null);
-    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PDF_CAPTURE, `${STATUS_ACCESS_ERROR}: blocked by robots.txt`, PDF_URL);
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PDF_DOWNLOAD, `${STATUS_ACCESS_ERROR}: blocked by robots.txt`,
+                              PDF_URL);
     const tableHtml = progressTable.renderProgressTableHtml();
     // renderRowHtml / renderStageCell / putExplanationInBrackets
     expect(tableHtml).toContain(STATUS_NOT_FOUND);

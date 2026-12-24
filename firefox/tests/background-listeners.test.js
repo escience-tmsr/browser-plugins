@@ -58,7 +58,7 @@ function mockBackgroundEnvironment() {
     isPdfResponse: jest.fn().mockReturnValue(true),
     processDownloadChange: jest.fn().mockResolvedValue(undefined),
     processIncomingPdfData: jest.fn(),
-    recordCapture: jest.fn(),
+    recordArrivingPdf: jest.fn(),
     recordContentProgress: jest.fn(),
     renderProgressTableHtml: jest.fn().mockReturnValue("<table></table>"),
     reportStatus: jest.fn(),
@@ -140,7 +140,7 @@ describe("handleResponseHeaders", () => {
     expect(backgroundListeners.captureSession.sawPdf).toBe(true);
     expect(clearTimeout).toHaveBeenCalledWith(TIMEOUT_ID);
     expect(self.reportStatus).toHaveBeenCalledWith("PDF response detected; capturing…");
-    expect(self.recordCapture).toHaveBeenCalledWith(backgroundListeners.captureSession, self.STATUS_SUCCESS, PDF_URL);
+    expect(self.recordArrivingPdf).toHaveBeenCalledWith(backgroundListeners.captureSession, PDF_URL);
     // captureIfPdfResponse / captureIncomingPdf
     expect(self.processIncomingPdfData).toHaveBeenCalledWith(backgroundListeners.captureSession, RESPONSE_DETAILS);
   });
@@ -156,7 +156,7 @@ describe("handleResponseHeaders", () => {
     expect(self.processIncomingPdfData).toHaveBeenCalledWith(
       backgroundListeners.captureSession, { ...RESPONSE_DETAILS, responseHeaders: attachmentHeaders });
     // captureIfPdfResponse / captureIncomingPdf / markPdfDetected
-    expect(self.recordCapture).toHaveBeenCalledWith(backgroundListeners.captureSession, self.STATUS_SUCCESS, PDF_URL);
+    expect(self.recordArrivingPdf).toHaveBeenCalledWith(backgroundListeners.captureSession, PDF_URL);
   });
 
   test("leaves a pdf attachment that a page loads by itself alone, as Firefox does not save it", () => {
@@ -167,7 +167,7 @@ describe("handleResponseHeaders", () => {
     // captureIfPdfResponse / captureIncomingPdf
     expect(self.processIncomingPdfData).not.toHaveBeenCalled();
     // captureIfPdfResponse / captureIncomingPdf / markPdfDetected
-    expect(self.recordCapture).toHaveBeenCalledWith(backgroundListeners.captureSession, self.STATUS_SUCCESS, PDF_URL);
+    expect(self.recordArrivingPdf).toHaveBeenCalledWith(backgroundListeners.captureSession, PDF_URL);
   });
 });
 

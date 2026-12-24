@@ -1,7 +1,7 @@
 // Report status of a DOI search in 1. extension icon badge;
 // 2. web browser console; and 3. extension pages
 
-const LOG_PREFIX = "[default-extension]";
+const LOG_PREFIX = "[tmsr-doi-downloader]";
 const STATUS_MESSAGE_TYPE = "status";
 const BADGE_TEXT = "•";
 const ERROR_COLOR = "red";

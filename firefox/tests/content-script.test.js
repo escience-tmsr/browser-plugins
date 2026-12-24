@@ -19,7 +19,7 @@ afterEach(() => {
 describe("startContentScript", () => {
   test("logs the page it was injected on", async () => {
     await startContentScript();
-    expect(console.log).toHaveBeenCalledWith("[default-extension] content-script injected on", window.location.href);
+    expect(console.log).toHaveBeenCalledWith("[tmsr-doi-downloader] content-script injected on", window.location.href);
   });
 
   test("asks the background for the id of its tab", async () => {

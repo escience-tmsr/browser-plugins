@@ -1,7 +1,7 @@
 const { STATUS_SUCCESS, STATUS_NOT_FOUND } = require("../src/progress-table");
 const {
   STATUS_VIEW_PAGE, PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID, COUNT_ID_SUFFIX, NEW_ENTRIES_ID_SUFFIX, SCROLLED_CLASS,
-  SCROLL_BOTTOM_TOLERANCE_PX,
+  SCROLL_BOTTOM_TOLERANCE_PX, CSV_BUTTON_ID, CSV_URL_LIFETIME_MS,
 } = require("../src/status-view");
 
 const DOI = "10.1000/example";
@@ -33,7 +33,8 @@ function createPaneHtml(scrollAreaId) {
 }
 
 function setUpStatusPage() {
-  document.body.innerHTML = createPaneHtml(PROGRESS_ELEMENT_ID) + createPaneHtml(LOG_ELEMENT_ID);
+  document.body.innerHTML = `<button id="${CSV_BUTTON_ID}"></button>` +
+    createPaneHtml(PROGRESS_ELEMENT_ID) + createPaneHtml(LOG_ELEMENT_ID);
 }
 
 function readFirstCell(tableHtml) {
@@ -387,6 +388,82 @@ describe("clicking a link in the progress table", () => {
     await waitForClickHandler();
     // watchLinkClicks / openClickedLinkInWatchedTab / openWatchedTab
     expect(browser.tabs.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("downloading the progress table as CSV", () => {
+  const CSV_TEXT = `"doi","pdf path"\n"${DOI}",""\n`;
+  const CSV_URL = "blob:moz-extension://extension-id/csv";
+  let clickedLinks;
+
+  // jsdom's Blob has no text method
+  function readBlobText(textBlob) {
+    return new Promise((resolve) => {
+      const blobReader = new FileReader();
+      blobReader.onload = () => resolve(blobReader.result);
+      blobReader.readAsText(textBlob);
+    });
+  }
+
+  function waitForCsvDownload() {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  beforeEach(async () => {
+    setUpStatusPage();
+    await statusView.initStatusView();
+    // downloadProgressCsv
+    browser.runtime.sendMessage.mockResolvedValue({ csv: CSV_TEXT });
+    // downloadProgressCsv / saveCsvFile
+    Object.assign(URL, { createObjectURL: jest.fn().mockReturnValue(CSV_URL), revokeObjectURL: jest.fn() });
+    clickedLinks = [];
+    jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function recordClickedLink() {
+      clickedLinks.push(this);
+    });
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test("saves the CSV from the background with the date in its file name", async () => {
+    jest.useFakeTimers({ doNotFake: ["setTimeout"] });
+    jest.setSystemTime(new Date(2026, 11, 3));
+    document.getElementById(CSV_BUTTON_ID).click();
+    await waitForCsvDownload();
+    jest.useRealTimers();
+    // downloadProgressCsv
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "get-progress-csv" });
+    // downloadProgressCsv / saveCsvFile
+    const [csvBlob] = URL.createObjectURL.mock.calls[0];
+    await expect(readBlobText(csvBlob)).resolves.toBe(CSV_TEXT);
+    expect(clickedLinks[0].href).toBe(CSV_URL);
+    // downloadProgressCsv / createCsvFileName
+    expect(clickedLinks[0].download).toBe("doi-progress-2026-12-03.csv");
+  });
+
+  test("frees the file's temporary address once Firefox has had time to save it", async () => {
+    jest.useFakeTimers();
+    document.getElementById(CSV_BUTTON_ID).click();
+    await Promise.resolve();
+    await Promise.resolve();
+    // downloadProgressCsv / saveCsvFile
+    jest.advanceTimersByTime(CSV_URL_LIFETIME_MS - 1);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith(CSV_URL);
+    jest.useRealTimers();
+  });
+
+  test("reports in the log when the background has no answer", async () => {
+    // downloadProgressCsv
+    browser.runtime.sendMessage.mockRejectedValue(new Error("no receiver"));
+    document.getElementById(CSV_BUTTON_ID).click();
+    await waitForCsvDownload();
+    // downloadProgressCsv / appendLogLine
+    expect(findLogArea().textContent).toBe("Could not get the progress table as CSV.");
+    // downloadProgressCsv / saveCsvFile
+    expect(clickedLinks).toHaveLength(0);
   });
 });
 

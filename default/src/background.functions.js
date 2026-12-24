@@ -12,8 +12,6 @@ const PROGRESS_UPDATE_MESSAGE_TYPE = "progress-update";
 const PAYWALL_URL_WORDS = ["paywall", "subscribe", "purchase", "checkout", "cart", "basket", "login", "signin", "account"];
 const PDF_CONTENT_TYPE = "application/pdf";
 const HTML_CONTENT_TYPE = "text/html";
-const CSV_CONTENT_TYPE = "text/csv";
-const LOG_FILENAME = "downloaded_pdfs.csv";
 const MAIN_FRAME_REQUEST_TYPE = "main_frame";
 const COMPLETE_DOWNLOAD_STATE = "complete";
 const FINISHED_DOWNLOAD_STATES = new Set([COMPLETE_DOWNLOAD_STATE, "interrupted"]);
@@ -26,7 +24,7 @@ const PDF_VIEWER_DOWNLOAD_URL_START = "blob:resource://pdf.js/";
 const CONTENT_DISPOSITION_FILE_NAME_PATTERN = /filename="?([^";]+)"?/i;
 const DUPLICATE_FILE_NAME_SUFFIX_PATTERN = / ?\(\d+\)(?=(\.[^.]*)?$)/;
 
-// global variables captureSession, downloadLog, jobPageCounter and pageLoadTimeoutId are declared in background-listeners.js
+// global variables captureSession, jobPageCounter and pageLoadTimeoutId are declared in background-listeners.js
 // EMPTY_TAB_URL is defined in src/status-view.js, loaded via manifest.json
 // browser, clearTimeout, setTimeout, Blob and URL are provided by the environment
 // calls to functions preceded by self involve functions defined in other files
@@ -436,6 +434,7 @@ function recordCompletedManualDownload(manualRow, downloadItem) {
   const fileName = readFileBasename(downloadItem.filename);
   self.reportStatus(`📥 PDF downloaded by hand for ${manualRow.doi}: ${fileName}`);
   recordDownload(manualRow, `${self.STATUS_SUCCESS}: downloaded by hand`, fileName);
+  self.recordSavedPdfPath(manualRow.doi, manualRow.pageNumber, downloadItem.filename);
 }
 
 function isCaptureDownload(activeSession, downloadItem) {
@@ -454,7 +453,7 @@ function recordDownloadOutcome(finishedSession, downloadDelta, downloadItem) {
 function recordCompletedDownload(finishedSession, downloadItem) {
   self.reportStatus(`✅ Saved PDF to ${downloadItem.filename}`);
   recordDownload(finishedSession, self.STATUS_SUCCESS, readFileBasename(downloadItem.filename));
-  downloadLog = downloadLog.concat(finishedSession.doi, ",", downloadItem.filename, "\n");
+  self.recordSavedPdfPath(finishedSession.doi, finishedSession.pageNumber, downloadItem.filename);
 }
 
 function readFileBasename(filePath) {
@@ -714,17 +713,11 @@ async function storeManualDownload(downloadId, manualTab) {
   await storeManualDownloads(manualDownloads);
 }
 
-// saveLog is an entry point function
-async function saveLog(downloadLogCsv) {
-  await downloadAsFile(new Blob([downloadLogCsv], { type: CSV_CONTENT_TYPE }), { filename: LOG_FILENAME, conflictAction: "uniquify" });
-  self.reportStatus("Saved logfile to Downloads directory");
-}
-
 const exportedBackgroundFunctions = {
   armCapture, armCaptureAndNavigate, armCaptureOnly, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
   recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
-  saveLog, sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
+  sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
   assignManualDownload, forgetManualTab, forgetManualTabsAndDownloads, noticeManualTabResponse, watchManualTab,
   watchTabOpenedFromManualTab,
 };
@@ -732,7 +725,7 @@ const exportedBackgroundFunctions = {
 /* istanbul ignore next */
 if (typeof module !== "undefined") {
   module.exports = {
-    CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON,
+    CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON, OBJECT_URL_LIFETIME_MS,
     ...exportedBackgroundFunctions,
   };
 }

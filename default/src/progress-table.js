@@ -33,6 +33,7 @@ const STATUS_RESULT_SEPARATOR = ": ";
 const STATUS_WITH_EXPLANATION_PATTERN = /^([A-Z_]+): (.+)$/s;
 const STAGE_SUMMARY_CLASS = "stage-summary";
 const LINKABLE_ADDRESS_PATTERN = /^https?:\/\//i;
+const CSV_COLUMN_NAMES = ["doi", "pdf path"];
 
 const progressTableRows = new Map();
 
@@ -44,6 +45,10 @@ function recordStage(doi, pageNumber, stageName, stageStatus, stageResult) {
   } else {
     throw new Error(`Unknown progress stage: ${stageName}`);
   }
+}
+
+function recordSavedPdfPath(doi, pageNumber, savedPdfPath) {
+  findOrCreateRow(doi, pageNumber).savedPdfPath = savedPdfPath;
 }
 
 // returns null for a row that does not exist, without creating it
@@ -75,7 +80,9 @@ function createRowKey(doi, pageNumber) {
 }
 
 function createEmptyRow(doi, pageNumber) {
-  return { doi, pageNumber, stageStatuses: createEmptyStageValues(), stageResults: createEmptyStageValues() };
+  return {
+    doi, pageNumber, stageStatuses: createEmptyStageValues(), stageResults: createEmptyStageValues(), savedPdfPath: null,
+  };
 }
 
 function createEmptyStageValues() {
@@ -155,6 +162,35 @@ function escapeHtml(value) {
     .replace(/'/g, "&apos;");
 }
 
+// one line per DOI with the path of its saved PDF, empty without one, and a line for each other saved PDF
+function renderProgressCsv() {
+  const csvLines = [renderCsvLine(CSV_COLUMN_NAMES), ...collectDois().flatMap(renderDoiCsvLines)];
+  return csvLines.map((csvLine) => csvLine + "\n").join("");
+}
+
+function collectDois() {
+  return [...new Set([...progressTableRows.values()].map((row) => row.doi))];
+}
+
+function renderDoiCsvLines(doi) {
+  const savedPdfPaths = collectSavedPdfPaths(doi);
+  if (savedPdfPaths.length > 0) {
+    return savedPdfPaths.map((savedPdfPath) => renderCsvLine([doi, savedPdfPath]));
+  } else {
+    return [renderCsvLine([doi, ""])];
+  }
+}
+
+function collectSavedPdfPaths(doi) {
+  const doiRows = [...progressTableRows.values()].filter((row) => row.doi === doi && row.savedPdfPath !== null);
+  return [...new Set(doiRows.map((row) => row.savedPdfPath))];
+}
+
+// quoted fields keep commas and quotes in DOIs and paths apart from the separators
+function renderCsvLine(csvFields) {
+  return csvFields.map((csvField) => `"${csvField.replaceAll('"', '""')}"`).join(",");
+}
+
 const exported = {
   STATUS_SUCCESS,
   STATUS_NOT_FOUND,
@@ -166,7 +202,9 @@ const exported = {
   STAGE_PDF_CAPTURE,
   STAGE_PDF_DOWNLOAD,
   readStageCells,
+  recordSavedPdfPath,
   recordStage,
+  renderProgressCsv,
   renderProgressTableHtml,
 };
 

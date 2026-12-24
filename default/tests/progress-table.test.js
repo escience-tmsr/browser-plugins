@@ -279,6 +279,44 @@ describe("the metadata tooltip of the DOI cell", () => {
   });
 });
 
+describe("the color of the DOI cell", () => {
+  function readDoiCells() {
+    const tableDocument = new DOMParser().parseFromString(progressTable.renderProgressTableHtml(), "text/html");
+    return [...tableDocument.querySelectorAll("tbody tr")].map((tableRow) => tableRow.querySelector("td"));
+  }
+
+  test("is green on every row of a doi with a saved PDF, also on the rows before the one that saved it", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    progressTable.recordStage(DOI, SECOND_PAGE_NUMBER, STAGE_PDF_DOWNLOAD, STATUS_SUCCESS, PDF_FILENAME);
+    progressTable.recordSavedPdfPath(DOI, SECOND_PAGE_NUMBER, `/home/user/Downloads/${PDF_FILENAME}`);
+    // renderRowHtml / renderDoiCell / chooseDoiClass / hasSavedPdf
+    expect(readDoiCells().map((doiCell) => doiCell.className)).toEqual(["status-success", "status-success"]);
+  });
+
+  test("is green for a doi skipped because its PDF was saved before", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PDF_DOWNLOAD, `${STATUS_SKIPPED}: already saved`, PDF_FILENAME);
+    progressTable.recordSavedPdfPath(DOI, FIRST_PAGE_NUMBER, `/home/user/Downloads/${PDF_FILENAME}`);
+    // renderRowHtml / renderDoiCell / chooseDoiClass / hasSavedPdf
+    expect(readDoiCells()[0].className).toBe("status-success");
+  });
+
+  test("stays white for a doi without a saved PDF, and does not take the color of another doi", () => {
+    progressTable.recordStage("10.1/a", FIRST_PAGE_NUMBER, STAGE_PDF_DOWNLOAD, STATUS_SUCCESS, PDF_FILENAME);
+    progressTable.recordSavedPdfPath("10.1/a", FIRST_PAGE_NUMBER, `/home/user/Downloads/${PDF_FILENAME}`);
+    progressTable.recordStage("10.1/b", FIRST_PAGE_NUMBER, STAGE_PDF_LINK, STATUS_NOT_FOUND, PAGE_URL);
+    // renderRowHtml / renderDoiCell / chooseDoiClass / renderClassAttribute
+    expect(readDoiCells()[1].hasAttribute("class")).toBe(false);
+  });
+
+  test("keeps the metadata tooltip of a green cell", () => {
+    progressTable.recordSavedPdfPath(DOI, FIRST_PAGE_NUMBER, `/home/user/Downloads/${PDF_FILENAME}`);
+    progressTable.recordDoiMetadata(DOI, PAPER_METADATA);
+    // renderRowHtml / renderDoiCell / renderMetadataTitleAttribute
+    expect(readDoiCells()[0].title).toBe("Applying GSAT to Non-Clausal Formulas\nR. Sebastiani; A. Author\n1994");
+    expect(readDoiCells()[0].className).toBe("status-success");
+  });
+});
+
 describe("renderProgressTableHtml", () => {
   test("renders a table with a header row and no data rows when empty", () => {
     const tableHtml = progressTable.renderProgressTableHtml();

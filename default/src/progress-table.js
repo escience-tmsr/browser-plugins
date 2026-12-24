@@ -115,14 +115,20 @@ function renderRowAttributes(row) {
   return `data-doi="${escapeHtml(row.doi)}" data-page-number="${escapeHtml(String(row.pageNumber))}"`;
 }
 
-// the tooltip shows the paper's title, authors and year on lines of their own
+// every row of a DOI with a saved PDF gets a green DOI cell, also the rows before the one that saved it
 function renderDoiCell(doi) {
+  const classAttribute = renderClassAttribute(chooseDoiClass(doi));
+  return `<td${classAttribute}${renderMetadataTitleAttribute(doi)}>${escapeHtml(doi)}</td>`;
+}
+
+function chooseDoiClass(doi) {
+  return hasSavedPdf(collectDoiRows(doi)) ? STATUS_CSS_CLASSES[STATUS_SUCCESS] : null;
+}
+
+// the tooltip shows the paper's title, authors and year on lines of their own
+function renderMetadataTitleAttribute(doi) {
   const metadataLines = readMetadataValues(doi).filter((metadataValue) => metadataValue !== "");
-  if (metadataLines.length > 0) {
-    return `<td title="${escapeHtml(metadataLines.join("\n"))}">${escapeHtml(doi)}</td>`;
-  } else {
-    return renderCell(doi);
-  }
+  return metadataLines.length > 0 ? ` title="${escapeHtml(metadataLines.join("\n"))}"` : "";
 }
 
 // a DOI without metadata, such as one whose request failed, gets empty values

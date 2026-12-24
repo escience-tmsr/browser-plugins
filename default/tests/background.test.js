@@ -3,7 +3,8 @@ global.EMPTY_TAB_URL = EMPTY_TAB_URL;
 const {
   CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON, OBJECT_URL_LIFETIME_MS, SESSION_FOLDER_NAME,
   createSessionFolderName, saveProgressCsv, changeAttachmentToInline, isPageResponse, finishJob, stopJobTimeLimit,
-  JOB_TIME_LIMIT_MS, LIST_PAUSE_MS, startDoiList, stopDoiList,
+  JOB_TIME_LIMIT_MS, LIST_PAUSE_MS, startDoiList, stopDoiList, readDownloadFolder, chooseDownloadFolder,
+  restoreChosenDownloadFolder,
   armCapture, armCaptureAndNavigate, armCaptureOnly, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
   recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
@@ -57,6 +58,7 @@ function resetBackgroundState() {
   global.runningDoiList = null;
   global.listPauseTimeoutId = null;
   global.manualPdfCopies = new Map();
+  global.chosenDownloadFolder = null;
 }
 
 function createManualTab() {
@@ -1030,6 +1032,68 @@ describe("a finished job's tab", () => {
   });
 });
 
+describe("choosing the download folder", () => {
+  let storedValues;
+
+  beforeEach(() => {
+    storedValues = {};
+    mockStorage(storedValues);
+  });
+
+  test("is the session folder until another folder is chosen", () => {
+    expect(readDownloadFolder()).toBe(SESSION_FOLDER_NAME);
+  });
+
+  test("uses and remembers a chosen folder, and reports it", async () => {
+    await expect(chooseDownloadFolder("  tmsr/workshop papers ")).resolves.toEqual({ downloadFolder: "tmsr/workshop papers" });
+    expect(readDownloadFolder()).toBe("tmsr/workshop papers");
+    // storeChosenDownloadFolder
+    expect(storedValues.downloadFolder).toBe("tmsr/workshop papers");
+    expect(self.reportStatus).toHaveBeenCalledWith("Saving files in Downloads/tmsr/workshop papers");
+  });
+
+  test("goes back to the session folder for an empty name", async () => {
+    global.chosenDownloadFolder = "papers";
+    await expect(chooseDownloadFolder(" ")).resolves.toEqual({ downloadFolder: SESSION_FOLDER_NAME });
+    // storeChosenDownloadFolder
+    expect(storedValues.downloadFolder).toBeNull();
+    expect(self.reportStatus).toHaveBeenCalledWith(`Saving files in Downloads/${SESSION_FOLDER_NAME}`);
+  });
+
+  test.each(["../papers", "papers/./x", "/papers", "papers//x", "papers/", "papers:2026", "a<b", "what?", "tab\tname"])(
+    "refuses the name %p, which Firefox would not accept, and keeps the folder in use", async (refusedName) => {
+      global.chosenDownloadFolder = "papers";
+      await expect(chooseDownloadFolder(refusedName)).resolves.toEqual({ downloadFolder: "papers" });
+      expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching(/^Cannot save files in Downloads\//), true);
+      // storeChosenDownloadFolder
+      expect(browser.storage.local.set).not.toHaveBeenCalled();
+    });
+
+  test("saves the PDFs in the chosen folder", async () => {
+    await chooseDownloadFolder("papers");
+    const fakeFilter = { disconnect: jest.fn(), write: jest.fn() };
+    global.browser.webRequest = { filterResponseData: jest.fn().mockReturnValue(fakeFilter) };
+    // processIncomingPdfData / collectPdfData / savePdfChunks / downloadAsFile
+    global.browser.downloads = { download: jest.fn().mockResolvedValue(1) };
+    Object.assign(URL, { createObjectURL: jest.fn().mockReturnValue("blob:pdf"), revokeObjectURL: jest.fn() });
+    processIncomingPdfData({ doi: DOI, pageNumber: 1 }, { requestId: "req-1" });
+    await fakeFilter.onstop();
+    // processIncomingPdfData / collectPdfData / savePdfChunks / createDownloadFilePath
+    expect(browser.downloads.download).toHaveBeenCalledWith(expect.objectContaining({ filename: `papers/${PDF_FILENAME}` }));
+  });
+
+  test("restores the folder chosen in an earlier session", async () => {
+    storedValues.downloadFolder = "papers";
+    await restoreChosenDownloadFolder();
+    expect(readDownloadFolder()).toBe("papers");
+  });
+
+  test("keeps the session folder when no folder was chosen earlier", async () => {
+    await restoreChosenDownloadFolder();
+    expect(readDownloadFolder()).toBe(SESSION_FOLDER_NAME);
+  });
+});
+
 describe("the session folder", () => {
   test("is named after the time the extension started", () => {
     expect(SESSION_FOLDER_NAME).toMatch(/^tmsr-\d{8}-\d{6}$/);
@@ -1045,22 +1109,29 @@ describe("saveProgressCsv", () => {
   const CSV_TEXT = `"doi","pdf path"\n"${DOI}",""\n`;
 
   beforeEach(() => {
-    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate"] });
-    jest.setSystemTime(new Date(2026, 11, 3, 4, 5, 6));
     self.renderProgressCsv = jest.fn().mockReturnValue(CSV_TEXT);
     // downloadAsFile
     global.browser.downloads = { download: jest.fn().mockResolvedValue(1) };
     Object.assign(URL, { createObjectURL: jest.fn().mockReturnValue("blob:csv"), revokeObjectURL: jest.fn() });
   });
 
-  test("saves the CSV with the date in its name in the session folder", async () => {
+  test("saves the CSV in the download folder, with the folder's name in its own name", async () => {
     await saveProgressCsv();
-    // downloadAsFile
+    const csvFilePath = `${SESSION_FOLDER_NAME}/doi-progress-${SESSION_FOLDER_NAME}.csv`;
+    // createDownloadFilePath / downloadAsFile
     expect(browser.downloads.download).toHaveBeenCalledWith(
-      { url: "blob:csv", filename: `${SESSION_FOLDER_NAME}/doi-progress-2026-12-03.csv`, saveAs: false, conflictAction: "uniquify" });
+      { url: "blob:csv", filename: csvFilePath, saveAs: false, conflictAction: "uniquify" });
     const [csvBlob] = URL.createObjectURL.mock.calls[0];
     expect(csvBlob.type).toBe("text/csv");
-    expect(self.reportStatus).toHaveBeenCalledWith(`Saved the progress table to ${SESSION_FOLDER_NAME}/doi-progress-2026-12-03.csv`);
+    expect(self.reportStatus).toHaveBeenCalledWith(`Saved the progress table to ${csvFilePath}`);
+  });
+
+  test("replaces the slashes of a chosen folder in the CSV's name", async () => {
+    global.chosenDownloadFolder = "tmsr/workshop";
+    await saveProgressCsv();
+    // createDownloadFilePath / downloadAsFile
+    expect(browser.downloads.download).toHaveBeenCalledWith(expect.objectContaining(
+      { filename: "tmsr/workshop/doi-progress-tmsr_workshop.csv" }));
   });
 
   test("passes on a failed download", async () => {

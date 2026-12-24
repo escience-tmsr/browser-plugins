@@ -39,6 +39,8 @@
       .status-failed { background: #fdecea; }
       .status-skipped { background: #eeeeee; }
       .status-pending { background: #e8f0fe; }
+      .heading-label { margin-left: 8px; font-size: 12px; font-weight: normal; }
+      .heading-label input { font-size: 12px; }
       #log { font-family: monospace; font-size: 12px; padding: 0 8px 8px; white-space: pre-wrap; }
     </style>
   </head>
@@ -51,6 +53,10 @@
                 title="Process the DOIs of a text file with one DOI per line">Process DOI list</button>
         <button type="button" class="heading-button" id="stop-doi-list"
                 title="Stop processing the DOIs">Stop</button>
+        <label class="heading-label">Folder in Downloads:
+          <input type="text" id="download-folder" size="24"
+                 title="Where the PDFs and the CSV are saved; empty for a new folder for this session">
+        </label>
         <input type="file" id="doi-list-file" accept=".txt,text/plain" hidden>
       </h2>
       <div class="scroll-box">

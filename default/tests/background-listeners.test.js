@@ -1,12 +1,15 @@
 const { STATUS_MESSAGE_TYPE } = require("../src/status-report");
 const {
   WATCH_MANUAL_TAB_MESSAGE_TYPE, SAVE_PROGRESS_CSV_MESSAGE_TYPE, START_DOI_LIST_MESSAGE_TYPE, STOP_DOI_LIST_MESSAGE_TYPE,
+  GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, SET_DOWNLOAD_FOLDER_MESSAGE_TYPE,
 } = require("../src/status-view");
 global.STATUS_MESSAGE_TYPE = STATUS_MESSAGE_TYPE;
 global.WATCH_MANUAL_TAB_MESSAGE_TYPE = WATCH_MANUAL_TAB_MESSAGE_TYPE;
 global.SAVE_PROGRESS_CSV_MESSAGE_TYPE = SAVE_PROGRESS_CSV_MESSAGE_TYPE;
 global.START_DOI_LIST_MESSAGE_TYPE = START_DOI_LIST_MESSAGE_TYPE;
 global.STOP_DOI_LIST_MESSAGE_TYPE = STOP_DOI_LIST_MESSAGE_TYPE;
+global.GET_DOWNLOAD_FOLDER_MESSAGE_TYPE = GET_DOWNLOAD_FOLDER_MESSAGE_TYPE;
+global.SET_DOWNLOAD_FOLDER_MESSAGE_TYPE = SET_DOWNLOAD_FOLDER_MESSAGE_TYPE;
 const backgroundListeners = require("../background-listeners");
 const {
   registerBackgroundListeners, handleResponseHeaders, handleMessage,
@@ -55,6 +58,9 @@ function mockBackgroundEnvironment() {
     renderProgressTableHtml: jest.fn().mockReturnValue("<table></table>"),
     reportStatus: jest.fn(),
     saveProgressCsv: jest.fn().mockResolvedValue(undefined),
+    readDownloadFolder: jest.fn().mockReturnValue("tmsr-20261211-143005"),
+    chooseDownloadFolder: jest.fn().mockResolvedValue({ downloadFolder: "papers" }),
+    restoreChosenDownloadFolder: jest.fn().mockResolvedValue(undefined),
     startDoiList: jest.fn().mockResolvedValue(undefined),
     stopDoiList: jest.fn().mockResolvedValue(undefined),
     startJob: jest.fn().mockResolvedValue(undefined),
@@ -93,6 +99,7 @@ describe("registerBackgroundListeners", () => {
       .toHaveBeenCalledWith(self.noticeManualTabResponse, { urls: ["<all_urls>"], types: ["main_frame", "sub_frame"] }, RESPONSE_LISTENER_OPTIONS);
     expect(browser.runtime.onStartup.addListener).toHaveBeenCalledWith(self.forgetAllManualTabs);
     expect(browser.runtime.onMessage.addListener).toHaveBeenCalledWith(handleMessage);
+    expect(self.restoreChosenDownloadFolder).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -213,6 +220,18 @@ describe("handleMessage", () => {
     handleMessageFromTab({ type: "stop-doi-list" });
     // handleStopDoiListMessage
     expect(self.stopDoiList).toHaveBeenCalledTimes(1);
+  });
+
+  test("answers a request for the download folder without reporting it", async () => {
+    await expect(handleMessageFromTab({ type: "get-download-folder" })).resolves.toEqual({ downloadFolder: "tmsr-20261211-143005" });
+    // reportReceivedMessage
+    expect(self.reportStatus).not.toHaveBeenCalled();
+  });
+
+  test("chooses the download folder in the message", async () => {
+    await expect(handleMessageFromTab({ type: "set-download-folder", folderName: "papers" })).resolves.toEqual({ downloadFolder: "papers" });
+    // handleSetDownloadFolderMessage
+    expect(self.chooseDownloadFolder).toHaveBeenCalledWith("papers");
   });
 
   test("saves the progress table as CSV", () => {

@@ -6,10 +6,12 @@ const ERROR_COLOR = "red";
 const ERROR_MISSING_DOI = "Please enter a DOI.";
 const LOG_PREFIX = "[default-extension]";
 const STATUS_LINE_ID = "statusLineId";
+const ENTER_KEY = "Enter";
 
 // called when popup opens, from bottom of file
 function initPopup() {
   document.getElementById(START_BUTTON_ID).addEventListener("click", startJobFromPopup);
+  document.getElementById(DOI_INPUT_ID).addEventListener("keydown", processDoiOnEnter);
   document.getElementById(OPEN_STATUS_TABLE_BUTTON_ID).addEventListener("click", openStatusTable);
 }
 
@@ -44,6 +46,14 @@ function showError(errorText) {
   statusLineElement.textContent = errorText;
   statusLineElement.style.color = ERROR_COLOR;
   console.error(`${LOG_PREFIX} ${errorText}`);
+}
+
+// while an input method is composing text, Enter confirms that text
+function processDoiOnEnter(keyEvent) {
+  if (keyEvent.key === ENTER_KEY && !keyEvent.isComposing) {
+    keyEvent.preventDefault();
+    document.getElementById(START_BUTTON_ID).click();
+  }
 }
 
 async function openStatusTable() {

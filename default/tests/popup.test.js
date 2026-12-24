@@ -108,6 +108,33 @@ describe("initPopup", () => {
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: START_JOB_MESSAGE_TYPE, doi: JOB_DOI, caller: "requestJobStart" });
   });
 
+  test("connects Enter in the DOI field to the start button", async () => {
+    enterDoi(JOB_DOI);
+    const keyEvent = new KeyboardEvent("keydown", { key: "Enter", cancelable: true });
+    document.getElementById(DOI_INPUT_ID).dispatchEvent(keyEvent);
+    await waitForClickHandlers();
+    // processDoiOnEnter
+    expect(keyEvent.defaultPrevented).toBe(true);
+    // processDoiOnEnter / startJobFromPopup
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: START_JOB_MESSAGE_TYPE, doi: JOB_DOI, caller: "requestJobStart" });
+  });
+
+  test("ignores other keys in the DOI field", async () => {
+    enterDoi(JOB_DOI);
+    document.getElementById(DOI_INPUT_ID).dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+    await waitForClickHandlers();
+    // processDoiOnEnter / startJobFromPopup
+    expect(browser.runtime.sendMessage).not.toHaveBeenCalled();
+  });
+
+  test("leaves Enter to an input method that is composing text", async () => {
+    enterDoi(JOB_DOI);
+    document.getElementById(DOI_INPUT_ID).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true }));
+    await waitForClickHandlers();
+    // processDoiOnEnter / startJobFromPopup
+    expect(browser.runtime.sendMessage).not.toHaveBeenCalled();
+  });
+
   test("connects open status button to its action: openStatusTable", async () => {
     document.getElementById(OPEN_STATUS_TABLE_BUTTON_ID).click();
     await waitForClickHandlers();

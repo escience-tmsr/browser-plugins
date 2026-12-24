@@ -22,7 +22,7 @@ After these steps, the extension can be used for accessing paper PDFs via their 
 
 1. Access the extension by clicking on the jigsaw puzzle piece logo in the top right of the browser window: ![](../images/puzzle_piece.png "")
 2. A popup window appears, open the extension by clicking on its name: `Default extension`
-3. Fill in a DOI under `DOI` and click the `Process DOI` button. Here is an example DOI from the open access journal [JAIR](https://jair.org): 10.1613/jair.49
+3. Fill in a DOI under `DOI` and click the `Process DOI` button, or press Enter. Here is an example DOI from the open access journal [JAIR](https://jair.org): 10.1613/jair.49
 4. The status tab (see below) has a `Download CSV` button, which saves the DOIs and the full paths of their saved PDFs in the file `doi-progress-<date>.csv` in the user's Downloads directory.
 
 The extension will open the main web page associated with DOI, look for a button labeled PDF or Download on the page and try to download the PDF linked from the page. If successful, the PDF will be stored in the `Downloads` directory of the browser user with the DOI as name (slashes replaced by underscores). When downloading fails, an error message will be displayed. 
@@ -31,7 +31,7 @@ Before visiting a page, the extension checks the website's robots.txt file, foll
 
 ### Status table
 
-The popup closes as soon as another tab gets the focus, so the extension shows its progress in a separate status tab. Clicking `Process DOI` opens this tab (or brings it to the front if it is already open), opens the DOI's web page in a background tab, so the status tab stays in view, and closes the popup. The status tab can also be opened without processing a DOI, with the `Open status table` button in the popup.
+The popup closes as soon as another tab gets the focus, so the extension shows its progress in a separate status tab, named "DOI progress" and marked with the extension's icon. Clicking `Process DOI` opens this tab (or brings it to the front if it is already open), opens the DOI's web page in a background tab, so the status tab stays in view, and closes the popup. The status tab can also be opened without processing a DOI, with the `Open status table` button in the popup.
 
 The status tab contains:
 

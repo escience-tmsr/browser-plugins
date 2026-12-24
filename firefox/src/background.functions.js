@@ -16,6 +16,8 @@ const LIST_PAUSE_MS = 5000;
 // a skipped DOI has not contacted any website
 const SKIPPED_DOI_PAUSE_MS = 0;
 const ALREADY_SAVED_REASON = "already saved";
+const PDF_ARRIVING_REASON = "PDF arriving";
+const VIEWED_BY_HAND_REASON = "viewed by hand";
 const DOI_RESOLVER_URL = "https://doi.org/";
 const MAX_DOI_LENGTH = 100;
 // DOIs may contain any visible character, such as the brackets in 10.1016/S1090-5138(97)00014-7
@@ -120,7 +122,7 @@ function recordReachedTimeLimit(doi) {
 }
 
 function findUnfinishedStage(doi, rowNumber) {
-  const stageNames = [self.STAGE_PUBLISHER_PAGE, self.STAGE_PDF_LINK, self.STAGE_PDF_CAPTURE, self.STAGE_PDF_DOWNLOAD];
+  const stageNames = [self.STAGE_PUBLISHER_PAGE, self.STAGE_PDF_LINK, self.STAGE_PDF_DOWNLOAD];
   return stageNames.find((stageName) => isUnfinishedStage(self.readStageCells(doi, rowNumber, stageName)));
 }
 
@@ -458,16 +460,22 @@ function closePreviousCapture(previousSession) {
   }
 }
 
+// a PDF that a page loads by itself is not saved, so its pending cell is closed as well
 function recordStoppedCapture(previousSession) {
-  if (!previousSession.sawPdf) {
+  if (isUnfinishedStage(self.readStageCells(previousSession.doi, previousSession.pageNumber, self.STAGE_PDF_DOWNLOAD))) {
     recordCapture(previousSession, `${self.STATUS_SKIPPED}: capture stopped by new capture on page ${jobPageCounter + 1}`,
-                  readSessionUrl(previousSession));
+                  readArrivedPdfUrl(previousSession) ?? readSessionUrl(previousSession));
   }
 }
 
-// recordCapture is an entry point function
+// recordArrivingPdf is an entry point function
+// the PDF's address stays in the pdf download cell until the PDF is saved, and also when saving it fails
+function recordArrivingPdf(arrivingSession, pdfUrl) {
+  recordCapture(arrivingSession, `${self.STATUS_PENDING}: ${PDF_ARRIVING_REASON}`, pdfUrl);
+}
+
 function recordCapture(recordedSession, stageStatus, targetUrl) {
-  recordProgressStage(recordedSession.doi, recordedSession.pageNumber, self.STAGE_PDF_CAPTURE, stageStatus, targetUrl);
+  recordProgressStage(recordedSession.doi, recordedSession.pageNumber, self.STAGE_PDF_DOWNLOAD, stageStatus, targetUrl);
 }
 
 function readSessionUrl(sessionWithUrls) {
@@ -609,7 +617,7 @@ function processIncomingPdfData(pdfCaptureSession, responseDetails) {
   const pdfFilename = makePdfFilename(pdfCaptureSession.doi);
   collectPdfData(responseDetails,
                  (responseFilter, pdfChunks) => savePdfChunks(pdfCaptureSession, responseFilter, pdfChunks, pdfFilename),
-                 (responseFilter) => failBrokenTransfer(pdfCaptureSession, responseFilter, pdfFilename));
+                 (responseFilter) => failBrokenTransfer(pdfCaptureSession, responseFilter));
 }
 
 // the PDF's data passes through to the tab, while a copy of it is collected
@@ -638,7 +646,7 @@ async function savePdfChunks(pdfCaptureSession, responseFilter, pdfChunks, pdfFi
     const pdfBlob = new Blob(pdfChunks, { type: PDF_CONTENT_TYPE });
     await downloadAsFile(pdfBlob, { filename: createDownloadFilePath(pdfFilename), saveAs: false });
   } catch (error) {
-    failPdfDownload(pdfCaptureSession, `Saving PDF failed: ${error.message}`, pdfFilename);
+    failPdfDownload(pdfCaptureSession, `Saving PDF failed: ${error.message}`);
   }
 }
 
@@ -660,8 +668,8 @@ async function downloadObjectUrl(fileObjectUrl, downloadOptions) {
   setTimeout(() => URL.revokeObjectURL(fileObjectUrl), OBJECT_URL_LIFETIME_MS);
 }
 
-function failPdfDownload(pdfCaptureSession, failureReason, pdfFilename) {
-  recordDownload(pdfCaptureSession, `${self.STATUS_ACCESS_ERROR}: ${failureReason}`, pdfFilename);
+function failPdfDownload(pdfCaptureSession, failureReason) {
+  recordDownload(pdfCaptureSession, `${self.STATUS_ACCESS_ERROR}: ${failureReason}`, readArrivedPdfUrl(pdfCaptureSession));
   reportPdfDownloadFailure(failureReason);
   if (isCurrentCaptureSession(pdfCaptureSession)) {
     finishJob(pdfCaptureSession.doi, "PDF download failed");
@@ -669,17 +677,22 @@ function failPdfDownload(pdfCaptureSession, failureReason, pdfFilename) {
   }
 }
 
-function recordDownload(recordedSession, stageStatus, pdfFilename) {
-  recordProgressStage(recordedSession.doi, recordedSession.pageNumber, self.STAGE_PDF_DOWNLOAD, stageStatus, pdfFilename);
+function recordDownload(recordedSession, stageStatus, downloadResult) {
+  recordProgressStage(recordedSession.doi, recordedSession.pageNumber, self.STAGE_PDF_DOWNLOAD, stageStatus,
+                      downloadResult);
+}
+
+function readArrivedPdfUrl(recordedRow) {
+  return self.readStageCells(recordedRow.doi, recordedRow.pageNumber, self.STAGE_PDF_DOWNLOAD)?.stageResult ?? null;
 }
 
 function isCurrentCaptureSession(candidateSession) {
   return captureSession === candidateSession;
 }
 
-function failBrokenTransfer(pdfCaptureSession, responseFilter, pdfFilename) {
+function failBrokenTransfer(pdfCaptureSession, responseFilter) {
   if (isCurrentCaptureSession(pdfCaptureSession)) {
-    failPdfDownload(pdfCaptureSession, `PDF transfer stopped: ${responseFilter.error}`, pdfFilename);
+    failPdfDownload(pdfCaptureSession, `PDF transfer stopped: ${responseFilter.error}`);
   }
 }
 
@@ -776,7 +789,7 @@ function readFileBasename(filePath) {
 
 function recordInterruptedDownload(finishedSession, downloadDelta, downloadItem) {
   const interruptReason = `Download interrupted (${readInterruptReason(downloadDelta, downloadItem)})`;
-  recordDownload(finishedSession, `${self.STATUS_ACCESS_ERROR}: ${interruptReason}`, readFileBasename(downloadItem.filename));
+  recordDownload(finishedSession, `${self.STATUS_ACCESS_ERROR}: ${interruptReason}`, readArrivedPdfUrl(finishedSession));
   reportPdfDownloadFailure(interruptReason);
 }
 
@@ -829,7 +842,8 @@ function recordPageRequestBlock(doi, requestDetails, blockReason) {
   if (isWaitingCapture(captureSession)) {
     recordCaptureBlock(requestDetails.url, blockReason);
   } else if (isRequestedByPage(requestDetails)) {
-    recordProgressStage(doi, jobPageCounter + 1, self.STAGE_PDF_CAPTURE, createBlockStatus(blockReason), requestDetails.url);
+    recordProgressStage(doi, jobPageCounter + 1, self.STAGE_PDF_DOWNLOAD, createBlockStatus(blockReason),
+                        requestDetails.url);
   } else {
     recordPageBlock(doi, requestDetails.url, blockReason);
   }
@@ -987,13 +1001,20 @@ async function noticeManualPdfResponse(responseDetails) {
 // a forced download is shown in the tab instead, as Firefox would save it in a folder the extension cannot choose
 function copyManualPdf(manualTab, responseDetails) {
   startManualRow(manualTab);
-  recordProgressStage(manualTab.doi, manualTab.manualPageLabel, self.STAGE_PDF_CAPTURE,
-                      `${self.STATUS_SUCCESS}: viewed by hand`, responseDetails.url);
+  recordViewedManualPdf(manualTab, responseDetails.url);
   collectPdfData(responseDetails,
                  (responseFilter, pdfChunks) => saveManualPdfCopy(manualTab, responseFilter, pdfChunks),
                  (responseFilter) => handleBrokenManualTransfer(manualTab, responseDetails.url, responseFilter.error));
   if (isAttachmentResponse(responseDetails)) {
     return { responseHeaders: changeAttachmentToInline(responseDetails.responseHeaders) };
+  }
+}
+
+// a copy saved before from the same row keeps its success, which a stopped transfer of the same PDF relies on
+function recordViewedManualPdf(manualTab, pdfUrl) {
+  if (!isManualPdfCopySaved(manualTab)) {
+    recordProgressStage(manualTab.doi, manualTab.manualPageLabel, self.STAGE_PDF_DOWNLOAD,
+                        `${self.STATUS_PENDING}: ${VIEWED_BY_HAND_REASON}`, pdfUrl);
   }
 }
 
@@ -1095,7 +1116,8 @@ function offerManualPdfRepeat(manualTab, pdfUrl, blockReason) {
 
 function failManualPdfCopy(manualTab, failureReason) {
   const failureStatus = `${self.STATUS_ACCESS_ERROR}: ${failureReason}`;
-  recordDownload(createManualRow(manualTab), failureStatus, makeManualPdfFilename(manualTab.doi));
+  const manualRow = createManualRow(manualTab);
+  recordDownload(manualRow, failureStatus, readArrivedPdfUrl(manualRow));
   reportPdfDownloadFailure(failureReason);
 }
 
@@ -1153,9 +1175,9 @@ function isValidFolderNamePart(folderNamePart) {
 
 const exportedBackgroundFunctions = {
   armCapture, armCaptureAndNavigate, armCaptureOnly, checkBackgroundRequest, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
-  isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
-  recordCaptureFailure, recordContentProgress, recordDownload, replaceUnsafeFilenameCharacters, reportPdfDownloadFailure,
-  sanitizeDoi, sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
+  isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordArrivingPdf,
+  recordCapture, recordCaptureFailure, recordContentProgress, recordDownload, replaceUnsafeFilenameCharacters,
+  reportPdfDownloadFailure, sanitizeDoi, sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
   forgetAllManualTabs, forgetManualTab, noticeManualTabResponse, watchManualTab,
   watchTabOpenedFromManualTab, saveProgressCsv, changeAttachmentToInline, isPageResponse, finishJob, stopJobTimeLimit,
   startDoiList, stopDoiList, readDownloadFolder, chooseDownloadFolder, makeDoiUrl,

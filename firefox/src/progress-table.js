@@ -17,14 +17,12 @@ const STATUS_WORD_PATTERN = /^[A-Z_]+/;
 
 const STAGE_PUBLISHER_PAGE = "publisherPage";
 const STAGE_PDF_LINK = "pdfLink";
-const STAGE_PDF_CAPTURE = "pdfCapture";
 const STAGE_PDF_DOWNLOAD = "pdfDownload";
 
 const STAGE_COLUMN_NAMES = {
   [STAGE_PUBLISHER_PAGE]: "publisher page access",
   [STAGE_PDF_LINK]: "pdf link search",
-  [STAGE_PDF_CAPTURE]: "pdf download start",
-  [STAGE_PDF_DOWNLOAD]: "pdf download finish",
+  [STAGE_PDF_DOWNLOAD]: "pdf download",
 };
 const STAGE_NAMES = Object.keys(STAGE_COLUMN_NAMES);
 
@@ -279,7 +277,6 @@ const exported = {
   STATUS_PENDING,
   STAGE_PUBLISHER_PAGE,
   STAGE_PDF_LINK,
-  STAGE_PDF_CAPTURE,
   STAGE_PDF_DOWNLOAD,
   findLastPageNumber,
   recordClickedLink,

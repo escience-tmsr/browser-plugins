@@ -139,5 +139,5 @@ declaration:
     DOI cells and the fixes from the tests of release 4.1. 2026-12-15
     updates: the fixes from the tests of release 4.2. 2026-12-24
     updates: the directory default renamed to firefox, the renamed and
-    merged columns of the progress table, and the rewritten README of the
-    extension.
+    merged columns of the progress table, the rewritten README of the
+    extension, and the simple view of the status tab with Stop and Continue.

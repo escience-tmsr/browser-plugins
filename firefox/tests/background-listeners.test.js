@@ -2,13 +2,14 @@ const { STATUS_MESSAGE_TYPE } = require("../src/status-report");
 const {
   WATCH_MANUAL_TAB_MESSAGE_TYPE, SAVE_PROGRESS_CSV_MESSAGE_TYPE, START_DOI_LIST_MESSAGE_TYPE, STOP_DOI_LIST_MESSAGE_TYPE,
   GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, SET_DOWNLOAD_FOLDER_MESSAGE_TYPE, START_JOB_MESSAGE_TYPE,
-  REORGANIZE_PROGRESS_MESSAGE_TYPE,
+  REORGANIZE_PROGRESS_MESSAGE_TYPE, RESUME_DOI_LIST_MESSAGE_TYPE,
 } = require("../src/status-view");
 global.STATUS_MESSAGE_TYPE = STATUS_MESSAGE_TYPE;
 global.WATCH_MANUAL_TAB_MESSAGE_TYPE = WATCH_MANUAL_TAB_MESSAGE_TYPE;
 global.SAVE_PROGRESS_CSV_MESSAGE_TYPE = SAVE_PROGRESS_CSV_MESSAGE_TYPE;
 global.START_DOI_LIST_MESSAGE_TYPE = START_DOI_LIST_MESSAGE_TYPE;
 global.STOP_DOI_LIST_MESSAGE_TYPE = STOP_DOI_LIST_MESSAGE_TYPE;
+global.RESUME_DOI_LIST_MESSAGE_TYPE = RESUME_DOI_LIST_MESSAGE_TYPE;
 global.GET_DOWNLOAD_FOLDER_MESSAGE_TYPE = GET_DOWNLOAD_FOLDER_MESSAGE_TYPE;
 global.SET_DOWNLOAD_FOLDER_MESSAGE_TYPE = SET_DOWNLOAD_FOLDER_MESSAGE_TYPE;
 global.START_JOB_MESSAGE_TYPE = START_JOB_MESSAGE_TYPE;
@@ -61,6 +62,7 @@ function mockBackgroundEnvironment() {
     recordArrivingPdf: jest.fn(),
     recordContentProgress: jest.fn(),
     renderProgressTableHtml: jest.fn().mockReturnValue("<table></table>"),
+    summarizeDoiList: jest.fn().mockReturnValue(null),
     reportStatus: jest.fn(),
     saveProgressCsv: jest.fn().mockResolvedValue(undefined),
     reorganizeProgressTable: jest.fn(),
@@ -69,6 +71,7 @@ function mockBackgroundEnvironment() {
     chooseDownloadFolder: jest.fn().mockReturnValue({ downloadFolder: "papers" }),
     startDoiList: jest.fn().mockResolvedValue(undefined),
     stopDoiList: jest.fn().mockResolvedValue(undefined),
+    resumeDoiList: jest.fn().mockResolvedValue(undefined),
     startJob: jest.fn().mockResolvedValue(undefined),
     storeDetailsInSessionData: jest.fn(),
     watchManualTab: jest.fn().mockResolvedValue(undefined),
@@ -182,7 +185,8 @@ describe("handleMessage", () => {
 
   test("answers a progress request with the progress table", async () => {
     // handleGetProgressMessage
-    await expect(handleMessageFromTab({ type: GET_PROGRESS_MESSAGE_TYPE })).resolves.toEqual({ html: "<table></table>" });
+    await expect(handleMessageFromTab({ type: GET_PROGRESS_MESSAGE_TYPE }))
+      .resolves.toEqual({ html: "<table></table>", doiList: null });
     // reportReceivedMessage
     expect(self.reportStatus).not.toHaveBeenCalled();
   });
@@ -230,6 +234,12 @@ describe("handleMessage", () => {
     expect(self.stopDoiList).toHaveBeenCalledTimes(1);
   });
 
+  test("continues a stopped list of DOIs", () => {
+    handleMessageFromTab({ type: "resume-doi-list" });
+    // handleResumeDoiListMessage
+    expect(self.resumeDoiList).toHaveBeenCalledTimes(1);
+  });
+
   test("answers a request for the download folder without reporting it", async () => {
     await expect(handleMessageFromTab({ type: "get-download-folder" })).resolves.toEqual({ downloadFolder: "tmsr-20261211-143005" });
     // reportReceivedMessage
@@ -249,7 +259,8 @@ describe("handleMessage", () => {
   });
 
   test("reorganizes the progress table and answers with the reorganized table", async () => {
-    await expect(handleMessageFromTab({ type: "reorganize-progress-table" })).resolves.toEqual({ html: "<table></table>" });
+    await expect(handleMessageFromTab({ type: "reorganize-progress-table" }))
+      .resolves.toEqual({ html: "<table></table>", doiList: null });
     // handleReorganizeProgressMessage
     expect(self.reorganizeProgressTable).toHaveBeenCalledTimes(1);
   });

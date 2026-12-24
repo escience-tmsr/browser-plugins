@@ -165,6 +165,16 @@ describe("renderProgressCsv", () => {
   });
 });
 
+describe("countDoisWithSavedPdf", () => {
+  test("counts each given DOI with a saved PDF once, also with more than one saved PDF", () => {
+    const UNSAVED_DOI = "10.1000/unsaved";
+    progressTable.recordSavedPdfPath(DOI, FIRST_PAGE_NUMBER, `/home/user/Downloads/${PDF_FILENAME}`);
+    progressTable.recordSavedPdfPath(DOI, SECOND_PAGE_NUMBER, "/home/user/Downloads/other.pdf");
+    progressTable.recordStage(UNSAVED_DOI, FIRST_PAGE_NUMBER, STAGE_PDF_LINK, STATUS_NOT_FOUND, null);
+    expect(progressTable.countDoisWithSavedPdf([DOI, UNSAVED_DOI])).toBe(1);
+  });
+});
+
 describe("reorganizeProgressTable", () => {
   function readRowOrder() {
     const tableRows = new DOMParser().parseFromString(progressTable.renderProgressTableHtml(), "text/html")

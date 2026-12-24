@@ -257,6 +257,10 @@ function collectDoiRows(doi) {
 }
 
 // a DOI skipped because its PDF was saved before has a saved PDF too
+function countDoisWithSavedPdf(dois) {
+  return dois.filter((doi) => hasSavedPdf(collectDoiRows(doi))).length;
+}
+
 function hasSavedPdf(doiRows) {
   return doiRows.some((row) => row.savedPdfPath !== null);
 }
@@ -278,6 +282,7 @@ const exported = {
   STAGE_PUBLISHER_PAGE,
   STAGE_PDF_LINK,
   STAGE_PDF_DOWNLOAD,
+  countDoisWithSavedPdf,
   findLastPageNumber,
   recordClickedLink,
   recordDoiMetadata,

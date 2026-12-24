@@ -54,19 +54,40 @@ the user's own browsing. robots.txt files are kept for 24 hours, or 10 minutes w
 ## The status tab
 
 A click on the jigsaw puzzle piece in the toolbar ![](../images/puzzle_piece.png "") and then on `TMSR DOI Downloader`
-opens the status tab "DOI progress", or brings it to the front. The tab has a button bar, a progress table and a log.
+opens the status tab "DOI progress", or brings it to the front. The title links to the usage instructions. The tab opens
+in the simple view, which shows the list's progress in one line; `Show details` switches to the details, with all
+buttons, a progress table and a log, and the choice `Simple view` in the `Show` list switches back.
+
+### The simple view
+
+The simple view has the buttons `Process DOI list`, the folder button, `Download Progress CSV` and `Show details`, and a
+status line for the current or last list, also for a single DOI, which is processed as a list of one:
+
+* before any list: `Choose a DOI list to start`
+* `⏳ Busy, processing DOI 7 of 12, PDFs downloaded: 5, time: 3:05`, with a `Stop` button
+* `✅ Finished: 12 DOIs, PDFs downloaded: 9, time: 14:02`
+* `⏹ Stopped after 6 of 12 DOIs, PDFs downloaded: 5, time: 2:10`, with a `Continue` button
+
+*PDFs downloaded* counts the finished DOIs of the list with a saved PDF, also when it was saved before or downloaded by
+hand later. The time, in minutes and seconds, counts up while the list is busy and stands still when it has ended; a
+PDF of the list downloaded by hand after the end extends it until that download. The tab's title shows the same state,
+such as `⏳ DOI progress`, so it can be seen from another tab.
 
 ### The button bar
 
-* `Process single DOI` asks for a DOI in an input box and processes it. An empty answer asks again; Cancel does nothing.
-  Example: 10.1613/jair.49, from the open access journal [JAIR](https://jair.org).
+* `Process single DOI` (details only) asks for a DOI in an input box and processes it. An empty answer asks again;
+  Cancel does nothing. Example: 10.1613/jair.49, from the open access journal [JAIR](https://jair.org).
 * `Process DOI list` processes the DOIs of a text file (see [DOI lists](#doi-lists)).
-* `Stop` stops the DOI or the list that is being processed, and leaves the DOI's tab open.
-* `Reorganize table` moves the later rows of each DOI up to its first row, and the DOIs without a saved PDF to the bottom
-  of the table, so that the DOIs that may still need to be downloaded by hand are together. Otherwise the order stays as
-  it was, and rows added later appear at the bottom again.
-* `Show` shows the progress table and the log, only the table or only the log. A hidden part keeps receiving its
-  entries, and a reloaded status tab shows both.
+* `Stop`, shown only while a DOI or a list is being processed, stops it and leaves the DOI's tab open.
+* `Continue`, shown only after a stop, continues the stopped list with the DOI that was stopped, which starts again.
+  The time goes on from the time at the stop, without the pause. A new list or a single DOI replaces the stopped list,
+  which can then no longer be continued.
+* `Reorganize table` (details only) moves the later rows of each DOI up to its first row, and the DOIs without a saved
+  PDF to the bottom of the table, so that the DOIs that may still need to be downloaded by hand are together. Otherwise
+  the order stays as it was, and rows added later appear at the bottom again.
+* `Show` (details only) shows the progress table and the log, only the table or only the log, or the simple view. A
+  hidden part keeps receiving its entries, and a reloaded status tab shows both.
+* `Show details` (simple view only) shows the details again, with the parts that were shown before.
 * The folder button shows the download folder, such as `📁 Downloads/tmsr-20261203-040506`, and changes it (see
   [The download folder](#the-download-folder)).
 * `Download Progress CSV` saves the table's DOIs in the file `doi-progress-<folder>.csv` in the download folder, with
@@ -185,6 +206,8 @@ in a watched tab, where the extension can copy it. Each address is downloaded ag
 
 * The extension only works in the Firefox web browser.
 * One DOI is processed at a time.
+* A stopped list is kept in the background's memory only, so it cannot be continued after the extension is reloaded or
+  Firefox is restarted; processing the list file again skips the PDFs that were saved.
 * When a button (not a link) opens the PDF in a new tab, the extension does not capture it; the download is reported as
   failed after 15 seconds.
 * When the same DOI is processed twice, the second run overwrites the first run's cells only where it records something
@@ -210,7 +233,8 @@ in a watched tab, where the extension can copy it. Each address is downloaded ag
 | `background-listeners.js` | the background's listeners for messages, web requests, downloads and tabs |
 | `src/background.functions.js` | the background's work: DOI jobs and lists, saving PDFs, downloading by hand, the download folder |
 | `src/progress-table.js` | the progress table: its rows, its HTML, the CSV and the reorganization |
-| `src/status-view.js` | the status tab: the buttons, the table and the log; also opens the tab for the background |
+| `src/status-view.js` | the status tab: the buttons, the table, the log and the switch between the views; also opens the tab for the background |
+| `src/simple-view.js` | the simple view's status line and the tab's title |
 | `src/status-report.js` | status messages to the toolbar icon, the browser console and the status tab |
 | `src/robots-txt.js` | the robots.txt parser, matcher and cache ([plan](../docs/robots_txt_plan.md)) |
 | `src/doi-metadata.js` | the papers' title, authors and year, asked from doi.org |
@@ -267,6 +291,7 @@ The progress table is updated along the way:
 | background: processIncomingPdfData, processDownloadChange | ->> | background: recordDownload        | Record "Saved file" or the failure      |
 | background: checkPageRequest                              | ->> | background: recordProgressStage   | Record "Blocked by robots.txt"          |
 | background: recordProgressStage                           | ->> | status tab                        | Send updated table (sendProgressUpdate) |
+| background: startUniqueDois, startNextListDoi, stopRunningDoiList, resumeStoppedDoiList | ->> | background: recordDoiListState | Record the list's state for the simple view |
 
 ## Evaluation
 

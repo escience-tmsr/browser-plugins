@@ -2,6 +2,7 @@ const { STATUS_MESSAGE_TYPE } = require("../src/status-report");
 const {
   WATCH_MANUAL_TAB_MESSAGE_TYPE, SAVE_PROGRESS_CSV_MESSAGE_TYPE, START_DOI_LIST_MESSAGE_TYPE, STOP_DOI_LIST_MESSAGE_TYPE,
   GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, SET_DOWNLOAD_FOLDER_MESSAGE_TYPE, START_JOB_MESSAGE_TYPE,
+  REORGANIZE_PROGRESS_MESSAGE_TYPE,
 } = require("../src/status-view");
 global.STATUS_MESSAGE_TYPE = STATUS_MESSAGE_TYPE;
 global.WATCH_MANUAL_TAB_MESSAGE_TYPE = WATCH_MANUAL_TAB_MESSAGE_TYPE;
@@ -11,6 +12,7 @@ global.STOP_DOI_LIST_MESSAGE_TYPE = STOP_DOI_LIST_MESSAGE_TYPE;
 global.GET_DOWNLOAD_FOLDER_MESSAGE_TYPE = GET_DOWNLOAD_FOLDER_MESSAGE_TYPE;
 global.SET_DOWNLOAD_FOLDER_MESSAGE_TYPE = SET_DOWNLOAD_FOLDER_MESSAGE_TYPE;
 global.START_JOB_MESSAGE_TYPE = START_JOB_MESSAGE_TYPE;
+global.REORGANIZE_PROGRESS_MESSAGE_TYPE = REORGANIZE_PROGRESS_MESSAGE_TYPE;
 const backgroundListeners = require("../background-listeners");
 const {
   registerBackgroundListeners, handleResponseHeaders, handleMessage,
@@ -60,6 +62,7 @@ function mockBackgroundEnvironment() {
     renderProgressTableHtml: jest.fn().mockReturnValue("<table></table>"),
     reportStatus: jest.fn(),
     saveProgressCsv: jest.fn().mockResolvedValue(undefined),
+    reorganizeProgressTable: jest.fn(),
     openOrFocusStatusTab: jest.fn().mockResolvedValue(undefined),
     readDownloadFolder: jest.fn().mockReturnValue("tmsr-20261211-143005"),
     chooseDownloadFolder: jest.fn().mockReturnValue({ downloadFolder: "papers" }),
@@ -240,6 +243,12 @@ describe("handleMessage", () => {
     handleMessageFromTab({ type: "save-progress-csv" });
     // handleSaveProgressCsvMessage
     expect(self.saveProgressCsv).toHaveBeenCalledTimes(1);
+  });
+
+  test("reorganizes the progress table and answers with the reorganized table", async () => {
+    await expect(handleMessageFromTab({ type: "reorganize-progress-table" })).resolves.toEqual({ html: "<table></table>" });
+    // handleReorganizeProgressMessage
+    expect(self.reorganizeProgressTable).toHaveBeenCalledTimes(1);
   });
 
   test("watches the tab in the message for a PDF found by hand", () => {

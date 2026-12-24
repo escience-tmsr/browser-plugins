@@ -35,7 +35,7 @@ Before visiting a page, the extension checks the website's robots.txt file, foll
 
 ### Status table
 
-The extension works in its own status tab, named "DOI progress" and marked with the extension's icon, which a click on the extension's name in the toolbar opens. The page shows the extension's name, "TMSR DOI Downloader", as its title. Above the progress table, it has the field and button for processing a DOI, the buttons for processing a DOI list and for stopping, the field for the download folder and the `Download CSV` button. A DOI's web page is opened in a background tab, so the status tab stays in view.
+The extension works in its own status tab, named "DOI progress" and marked with the extension's icon, which a click on the extension's name in the toolbar opens. The page shows the extension's name, "TMSR DOI Downloader", as its title. Above the progress table, it has the field and button for processing a DOI, the buttons for processing a DOI list and for stopping, the field for the download folder, the `Download CSV` button and the `Reorganize table` button. A DOI's web page is opened in a background tab, so the status tab stays in view.
 
 The status tab contains:
 
@@ -51,6 +51,8 @@ The status tab contains:
 The table and the log each take up half of the status tab and scroll separately. Each keeps its newest entries at the bottom in view; after scrolling up to read older entries, the view stays put until it is scrolled back to the bottom. The headings show the number of table rows and log lines, a shadow under a heading shows that there are entries above the visible part, and a button such as "▼ 3 new lines" shows that entries arrived below it while scrolled up; clicking it jumps back to the bottom.
 
 The `Download CSV` button next to the Progress heading saves the table's DOIs as a CSV file, with one line per DOI and the full path of its saved PDF, also when the PDF was downloaded by hand. A DOI without a saved PDF gets an empty path, and a DOI with more than one saved PDF gets a line for each.
+
+The `Reorganize table` button tidies up a table in which the rows of a DOI have become separated, for example by a list or by downloads by hand. It moves the later rows of each DOI up to the DOI's first row, and moves the DOIs without a saved PDF below those with one, so the DOIs that may still need downloading by hand are together at the bottom. A DOI whose PDF was already saved before counts as one with a saved PDF. Otherwise the order stays as it was, and the cells do not change. Rows added later appear at the bottom, until the button is pressed again.
 
 The table is kept by the extension's background script, so closing and reopening the status tab shows the table again. It is emptied when the extension is reloaded.
 

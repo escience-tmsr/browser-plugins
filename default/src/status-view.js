@@ -20,6 +20,8 @@ const MISSING_DOI_TEXT = "Please enter a DOI.";
 const START_DOI_LIST_MESSAGE_TYPE = "start-doi-list";
 const STOP_DOI_LIST_MESSAGE_TYPE = "stop-doi-list";
 const CSV_BUTTON_ID = "progress-csv";
+const REORGANIZE_PROGRESS_MESSAGE_TYPE = "reorganize-progress-table";
+const REORGANIZE_BUTTON_ID = "reorganize-progress";
 const DOI_LIST_BUTTON_ID = "doi-list";
 const DOI_LIST_FILE_INPUT_ID = "doi-list-file";
 const STOP_DOI_LIST_BUTTON_ID = "stop-doi-list";
@@ -195,6 +197,7 @@ function initStatusView() {
   }
   watchLinkClicks(findScrollArea(PROGRESS_ELEMENT_ID));
   document.getElementById(CSV_BUTTON_ID).addEventListener("click", requestProgressCsvSave);
+  document.getElementById(REORGANIZE_BUTTON_ID).addEventListener("click", requestProgressReorganization);
   watchDoiField(document.getElementById(DOI_INPUT_ID));
   watchDoiListButtons(document.getElementById(DOI_LIST_FILE_INPUT_ID));
   watchDownloadFolderField(document.getElementById(DOWNLOAD_FOLDER_INPUT_ID));
@@ -259,6 +262,12 @@ function createWatchMessage(tabId, clickedLink) {
 function requestProgressCsvSave() {
   return browser.runtime.sendMessage({ type: SAVE_PROGRESS_CSV_MESSAGE_TYPE })
     .catch(() => appendLogLine("Could not save the progress table as CSV."));
+}
+
+function requestProgressReorganization() {
+  return browser.runtime.sendMessage({ type: REORGANIZE_PROGRESS_MESSAGE_TYPE })
+    .then(showReceivedProgressTable)
+    .catch(() => appendLogLine("Could not reorganize the progress table."));
 }
 
 function watchDoiField(doiInput) {
@@ -364,7 +373,8 @@ if (typeof module !== "undefined") {
   module.exports = {
     STATUS_VIEW_PAGE, PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID, COUNT_ID_SUFFIX, NEW_ENTRIES_ID_SUFFIX, SCROLLED_CLASS,
     SCROLL_BOTTOM_TOLERANCE_PX, WATCH_MANUAL_TAB_MESSAGE_TYPE, EMPTY_TAB_URL, SAVE_PROGRESS_CSV_MESSAGE_TYPE,
-    CSV_BUTTON_ID, START_DOI_LIST_MESSAGE_TYPE, STOP_DOI_LIST_MESSAGE_TYPE, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID,
+    CSV_BUTTON_ID, REORGANIZE_PROGRESS_MESSAGE_TYPE, REORGANIZE_BUTTON_ID, START_DOI_LIST_MESSAGE_TYPE,
+    STOP_DOI_LIST_MESSAGE_TYPE, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID,
     STOP_DOI_LIST_BUTTON_ID, START_JOB_MESSAGE_TYPE, DOI_INPUT_ID, PROCESS_DOI_BUTTON_ID, MISSING_DOI_TEXT,
     GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, SET_DOWNLOAD_FOLDER_MESSAGE_TYPE, DOWNLOAD_FOLDER_INPUT_ID,
     openOrFocusStatusTab, handleStatusViewMessage, initStatusView,

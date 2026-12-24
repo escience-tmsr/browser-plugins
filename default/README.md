@@ -1,6 +1,6 @@
 # Default browser extension
 
-This browser extension reads a DOI and tries to download the PDF of the paper associated with the DOI. The advantage of using the extension is that paper PDFs can be retrieved semi-automatically when the browser user has gained access rights to the papers via another tab in the browser. The word *default* in the title refers to the extension not being developed with a specific target website in mind. PDFs of papers will be stored in the user's `Downloads` directory. 
+This browser extension reads a DOI and tries to download the PDF of the paper associated with the DOI. The advantage of using the extension is that paper PDFs can be retrieved semi-automatically when the browser user has gained access rights to the papers via another tab in the browser. The word *default* in the title refers to the extension not being developed with a specific target website in mind. PDFs of papers will be stored in a session folder in the user's `Downloads` directory. 
 
 ## Usage
 
@@ -23,9 +23,9 @@ After these steps, the extension can be used for accessing paper PDFs via their 
 1. Access the extension by clicking on the jigsaw puzzle piece logo in the top right of the browser window: ![](../images/puzzle_piece.png "")
 2. A popup window appears, open the extension by clicking on its name: `Default extension`
 3. Fill in a DOI under `DOI` and click the `Process DOI` button, or press Enter. Here is an example DOI from the open access journal [JAIR](https://jair.org): 10.1613/jair.49
-4. The status tab (see below) has a `Download CSV` button, which saves the DOIs and the full paths of their saved PDFs in the file `doi-progress-<date>.csv` in the user's Downloads directory.
+4. The status tab (see below) has a `Download CSV` button, which saves the DOIs and the full paths of their saved PDFs in the file `doi-progress-<date>.csv` in the session folder.
 
-The extension will open the main web page associated with DOI, look for a button labeled PDF or Download on the page and try to download the PDF linked from the page. If successful, the PDF will be stored in the `Downloads` directory of the browser user with the DOI as name (slashes replaced by underscores). When downloading fails, an error message will be displayed. 
+The extension will open the main web page associated with DOI, look for a button labeled PDF or Download on the page and try to download the PDF linked from the page. If successful, the PDF will be stored with the DOI as name (slashes replaced by underscores) in a session folder in the `Downloads` directory of the browser user. The folder is named after the time the extension started, as `tmsr-YYYYMMDD-HHMMSS`, for example `tmsr-20261203-040506`, and is shared by all DOIs until the extension is reloaded or Firefox is closed. A PDF that the website sends as a download is shown in the tab instead, so that the extension can save it in the session folder. When downloading fails, an error message will be displayed. 
 
 Before visiting a page, the extension checks the website's robots.txt file, following [RFC 9309](https://www.rfc-editor.org/rfc/rfc9309), and does not visit pages that robots.txt disallows. A website whose robots.txt cannot be read (a server error, no answer within 10 seconds, or an HTML page instead of the file) is not visited at all. A website without a robots.txt file may be visited completely.
 
@@ -58,7 +58,7 @@ When the extension cannot get a PDF by itself, for example because robots.txt di
 * *pdf capture*: `SUCCESS (viewed by hand)` with the PDF's URL, when the PDF is shown in the tab;
 * *pdf download*: `PENDING (viewed, not downloaded yet)` until the PDF is saved, then `SUCCESS (downloaded by hand)` with the file name, or `ACCESS_ERROR` with the reason when the download is cancelled.
 
-The extension only watches: it does not search, click or load anything in these tabs, and robots.txt does not apply to the user's own requests. It only looks at the PDFs and downloads of the watched tabs, not at the contents of their pages, and forgets a tab when it is closed. A saved PDF keeps the file name the website gives it.
+The extension only watches: it does not search, click or load anything in these tabs, and robots.txt does not apply to the user's own requests. It only looks at the PDFs and downloads of the watched tabs, not at the contents of their pages, and forgets a tab when it is closed. A saved PDF keeps the file name the website gives it, and is saved where Firefox saves downloads, not in the session folder: Firefox does not let an extension choose the folder of a download it did not start.
 
 ### Known limitations
 

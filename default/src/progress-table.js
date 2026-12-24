@@ -33,9 +33,12 @@ const STATUS_RESULT_SEPARATOR = ": ";
 const STATUS_WITH_EXPLANATION_PATTERN = /^([A-Z_]+): (.+)$/s;
 const STAGE_SUMMARY_CLASS = "stage-summary";
 const LINKABLE_ADDRESS_PATTERN = /^https?:\/\//i;
-const CSV_COLUMN_NAMES = ["doi", "pdf path"];
+// new columns go at the end, so files and scripts that use the first two keep working
+const CSV_COLUMN_NAMES = ["doi", "pdf path", "title", "authors", "year"];
+const METADATA_FIELD_NAMES = ["title", "authors", "year"];
 
 const progressTableRows = new Map();
+const doiMetadataEntries = new Map();
 
 function recordStage(doi, pageNumber, stageName, stageStatus, stageResult) {
   if (STAGE_NAMES.includes(stageName)) {
@@ -49,6 +52,10 @@ function recordStage(doi, pageNumber, stageName, stageStatus, stageResult) {
 
 function recordSavedPdfPath(doi, pageNumber, savedPdfPath) {
   findOrCreateRow(doi, pageNumber).savedPdfPath = savedPdfPath;
+}
+
+function recordDoiMetadata(doi, doiMetadata) {
+  doiMetadataEntries.set(doi, doiMetadata);
 }
 
 // a row of PDFs found by hand, such as "2 (by hand)", counts with the number its label starts with
@@ -99,13 +106,29 @@ function createEmptyStageValues() {
 
 function renderRowHtml(row) {
   const stageCells = STAGE_NAMES.map((stageName) => renderStageCell(row.stageStatuses[stageName], row.stageResults[stageName]));
-  const rowCells = [renderCell(row.doi), renderCell(String(row.pageNumber)), ...stageCells].join("");
+  const rowCells = [renderDoiCell(row.doi), renderCell(String(row.pageNumber)), ...stageCells].join("");
   return `<tr ${renderRowAttributes(row)}>${rowCells}</tr>`;
 }
 
 // the status tab reads the row of a clicked link from these attributes
 function renderRowAttributes(row) {
   return `data-doi="${escapeHtml(row.doi)}" data-page-number="${escapeHtml(String(row.pageNumber))}"`;
+}
+
+// the tooltip shows the paper's title, authors and year on lines of their own
+function renderDoiCell(doi) {
+  const metadataLines = readMetadataValues(doi).filter((metadataValue) => metadataValue !== "");
+  if (metadataLines.length > 0) {
+    return `<td title="${escapeHtml(metadataLines.join("\n"))}">${escapeHtml(doi)}</td>`;
+  } else {
+    return renderCell(doi);
+  }
+}
+
+// a DOI without metadata, such as one whose request failed, gets empty values
+function readMetadataValues(doi) {
+  const doiMetadata = doiMetadataEntries.get(doi);
+  return METADATA_FIELD_NAMES.map((fieldName) => doiMetadata?.[fieldName] ?? "");
 }
 
 function renderCell(cellText) {
@@ -170,7 +193,8 @@ function escapeHtml(value) {
     .replace(/'/g, "&apos;");
 }
 
-// one line per DOI with the path of its saved PDF, empty without one, and a line for each other saved PDF
+// one line per DOI with the path of its saved PDF, empty without one, and a line for each other saved PDF;
+// each line ends with the DOI's title, authors and year
 function renderProgressCsv() {
   const csvLines = [renderCsvLine(CSV_COLUMN_NAMES), ...collectDois().flatMap(renderDoiCsvLines)];
   return csvLines.map((csvLine) => csvLine + "\n").join("");
@@ -182,10 +206,11 @@ function collectDois() {
 
 function renderDoiCsvLines(doi) {
   const savedPdfPaths = collectSavedPdfPaths(doi);
+  const metadataValues = readMetadataValues(doi);
   if (savedPdfPaths.length > 0) {
-    return savedPdfPaths.map((savedPdfPath) => renderCsvLine([doi, savedPdfPath]));
+    return savedPdfPaths.map((savedPdfPath) => renderCsvLine([doi, savedPdfPath, ...metadataValues]));
   } else {
-    return [renderCsvLine([doi, ""])];
+    return [renderCsvLine([doi, "", ...metadataValues])];
   }
 }
 
@@ -235,6 +260,7 @@ const exported = {
   STAGE_PDF_CAPTURE,
   STAGE_PDF_DOWNLOAD,
   findLastPageNumber,
+  recordDoiMetadata,
   readStageCells,
   recordSavedPdfPath,
   recordStage,

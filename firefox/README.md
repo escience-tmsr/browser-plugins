@@ -6,13 +6,13 @@ paper's web page via doi.org, looks for a PDF or Download link on the page and s
 to through an institutional login. When the extension cannot get a PDF by itself, the user can find it by hand from the
 progress table, and the extension saves a copy.
 
-This describes version 4.3 of the extension. Step-by-step usage instructions are in the repository's main
+This describes version 5.0 of the extension. Step-by-step usage instructions are in the repository's main
 [README.md](../README.md). The extension is in the folder `firefox` because it is made for the Firefox web browser.
 
 ## Installation
 
-1. Download the file `tmsr-doi-downloader-4.3.zip` of
-   [release 4.3](https://github.com/escience-tmsr/browser-plugins/releases/tag/v4.3), or clone this repository:
+1. Download the file `tmsr-doi-downloader-5.0.zip` of
+   [release 5.0](https://github.com/escience-tmsr/browser-plugins/releases/tag/v5.0), or clone this repository:
    `git clone https://github.com/escience-tmsr/browser-plugins.git`
 2. Open [about:debugging](about:debugging) in the address bar of Firefox
 3. Click on `This Firefox` in the left menu

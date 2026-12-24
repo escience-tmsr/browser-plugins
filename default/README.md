@@ -64,13 +64,13 @@ The log shows the start of the list, such as `Processing 12 DOIs (skipped: 1 inv
 
 ### Downloading by hand
 
-When the extension cannot get a PDF by itself, for example because robots.txt disallows a page, the PDF can often be found by hand from the address in the table. A link clicked in the progress table opens in a tab that the extension watches, together with the tabs opened from it. When a PDF shows up there, the table gets a new row for it, numbered after the row of the clicked link, such as `1 (by hand)`:
+When the extension cannot get a PDF by itself, for example because robots.txt disallows a page, the PDF can often be found by hand from the address in the table. A link clicked in the progress table opens in a tab that the extension watches, together with the tabs opened from it. When a PDF shows up there, the extension saves a copy of it in the session folder, as `<DOI>-by-hand.pdf`, and the table gets a new row for it, numbered after the row of the clicked link, such as `1 (by hand)`:
 
 * *publisher page*: a copy of the clicked row's publisher page when that page was reached, and otherwise `SUCCESS (opened by hand)` with the clicked URL;
 * *pdf capture*: `SUCCESS (viewed by hand)` with the PDF's URL, when the PDF is shown in the tab;
-* *pdf download*: `PENDING (viewed, not downloaded yet)` until the PDF is saved, then `SUCCESS (downloaded by hand)` with the file name, or `ACCESS_ERROR` with the reason when the download is cancelled.
+* *pdf download*: `SUCCESS (downloaded by hand)` with the file name of the copy, or `ACCESS_ERROR` with the reason when the copy could not be saved.
 
-The extension only watches: it does not search, click or load anything in these tabs, and robots.txt does not apply to the user's own requests. It only looks at the PDFs and downloads of the watched tabs, not at the contents of their pages, and forgets a tab when it is closed. A saved PDF keeps the file name the website gives it, and is saved where Firefox saves downloads, not in the session folder: Firefox does not let an extension choose the folder of a download it did not start.
+The extension does not search, click or load anything in these tabs, and robots.txt does not apply to the user's own requests: the copy is made from the PDF data as it arrives in the tab, without a new request to the website. A PDF that the website sends as a download is shown in the tab instead, so that the extension can copy it. The extension only looks at the PDFs of the watched tabs, not at the contents of their pages, and forgets a tab when it is closed. There is no need to save the PDF yourself; if you do, Firefox saves it where it saves downloads, as Firefox does not let an extension choose the folder of a download it did not start.
 
 ### Known limitations
 

@@ -26,7 +26,9 @@
       .new-entries-button[hidden] { display: none; }
       h2 { font-size: 15px; margin: 10px 8px 6px; }
       .count { font-weight: normal; color: #555; }
-      .heading-button { margin-left: 8px; padding: 1px 8px; font-size: 12px; font-weight: normal; cursor: pointer; }
+      .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 8px 6px; font-size: 12px; }
+      .controls button { padding: 1px 8px; font-size: 12px; cursor: pointer; }
+      .controls input { font-size: 12px; }
       table { border-collapse: collapse; width: 100%; }
       th, td {
         border: 1px solid #ccc; vertical-align: top; text-align: left;
@@ -39,26 +41,26 @@
       .status-failed { background: #fdecea; }
       .status-skipped { background: #eeeeee; }
       .status-pending { background: #e8f0fe; }
-      .heading-label { margin-left: 8px; font-size: 12px; font-weight: normal; }
-      .heading-label input { font-size: 12px; }
       #log { font-family: monospace; font-size: 12px; padding: 0 8px 8px; white-space: pre-wrap; }
     </style>
   </head>
   <body>
     <section class="pane">
-      <h2>Progress <span class="count" id="progress-count"></span>
-        <button type="button" class="heading-button" id="progress-csv"
-                title="The DOIs and the full paths of their saved PDFs, as a CSV file">Download CSV</button>
-        <button type="button" class="heading-button" id="doi-list"
+      <h2>Progress <span class="count" id="progress-count"></span></h2>
+      <div class="controls">
+        <label>DOI: <input type="text" id="doi-input" size="28" placeholder="10.1613/jair.49"></label>
+        <button type="button" id="process-doi">Process DOI</button>
+        <button type="button" id="doi-list"
                 title="Process the DOIs of a text file with one DOI per line">Process DOI list</button>
-        <button type="button" class="heading-button" id="stop-doi-list"
-                title="Stop processing the DOIs">Stop</button>
-        <label class="heading-label">Folder in Downloads:
+        <button type="button" id="stop-doi-list" title="Stop processing the DOIs">Stop</button>
+        <label>Folder in Downloads:
           <input type="text" id="download-folder" size="24"
                  title="Where the PDFs and the CSV are saved; empty for a new folder for this session">
         </label>
+        <button type="button" id="progress-csv"
+                title="The DOIs and the full paths of their saved PDFs, as a CSV file">Download CSV</button>
         <input type="file" id="doi-list-file" accept=".txt,text/plain" hidden>
-      </h2>
+      </div>
       <div class="scroll-box">
         <div class="scroll" id="progress"></div>
         <button class="new-entries-button" id="progress-new" hidden></button>

@@ -4,7 +4,6 @@ const {
   CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON, OBJECT_URL_LIFETIME_MS, SESSION_FOLDER_NAME,
   createSessionFolderName, saveProgressCsv, changeAttachmentToInline, isPageResponse, finishJob, stopJobTimeLimit,
   JOB_TIME_LIMIT_MS, LIST_PAUSE_MS, startDoiList, stopDoiList, readDownloadFolder, chooseDownloadFolder,
-  restoreChosenDownloadFolder,
   armCapture, armCaptureAndNavigate, armCaptureOnly, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
   recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
@@ -1033,44 +1032,31 @@ describe("a finished job's tab", () => {
 });
 
 describe("choosing the download folder", () => {
-  let storedValues;
-
-  beforeEach(() => {
-    storedValues = {};
-    mockStorage(storedValues);
-  });
-
   test("is the session folder until another folder is chosen", () => {
     expect(readDownloadFolder()).toBe(SESSION_FOLDER_NAME);
   });
 
-  test("uses and remembers a chosen folder, and reports it", async () => {
-    await expect(chooseDownloadFolder("  tmsr/workshop papers ")).resolves.toEqual({ downloadFolder: "tmsr/workshop papers" });
+  test("uses a chosen folder, and reports it", () => {
+    expect(chooseDownloadFolder("  tmsr/workshop papers ")).toEqual({ downloadFolder: "tmsr/workshop papers" });
     expect(readDownloadFolder()).toBe("tmsr/workshop papers");
-    // storeChosenDownloadFolder
-    expect(storedValues.downloadFolder).toBe("tmsr/workshop papers");
     expect(self.reportStatus).toHaveBeenCalledWith("Saving files in Downloads/tmsr/workshop papers");
   });
 
-  test("goes back to the session folder for an empty name", async () => {
+  test("goes back to the session folder for an empty name", () => {
     global.chosenDownloadFolder = "papers";
-    await expect(chooseDownloadFolder(" ")).resolves.toEqual({ downloadFolder: SESSION_FOLDER_NAME });
-    // storeChosenDownloadFolder
-    expect(storedValues.downloadFolder).toBeNull();
+    expect(chooseDownloadFolder(" ")).toEqual({ downloadFolder: SESSION_FOLDER_NAME });
     expect(self.reportStatus).toHaveBeenCalledWith(`Saving files in Downloads/${SESSION_FOLDER_NAME}`);
   });
 
   test.each(["../papers", "papers/./x", "/papers", "papers//x", "papers/", "papers:2026", "a<b", "what?", "tab\tname"])(
-    "refuses the name %p, which Firefox would not accept, and keeps the folder in use", async (refusedName) => {
+    "refuses the name %p, which Firefox would not accept, and keeps the folder in use", (refusedName) => {
       global.chosenDownloadFolder = "papers";
-      await expect(chooseDownloadFolder(refusedName)).resolves.toEqual({ downloadFolder: "papers" });
+      expect(chooseDownloadFolder(refusedName)).toEqual({ downloadFolder: "papers" });
       expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching(/^Cannot save files in Downloads\//), true);
-      // storeChosenDownloadFolder
-      expect(browser.storage.local.set).not.toHaveBeenCalled();
     });
 
   test("saves the PDFs in the chosen folder", async () => {
-    await chooseDownloadFolder("papers");
+    chooseDownloadFolder("papers");
     const fakeFilter = { disconnect: jest.fn(), write: jest.fn() };
     global.browser.webRequest = { filterResponseData: jest.fn().mockReturnValue(fakeFilter) };
     // processIncomingPdfData / collectPdfData / savePdfChunks / downloadAsFile
@@ -1080,17 +1066,6 @@ describe("choosing the download folder", () => {
     await fakeFilter.onstop();
     // processIncomingPdfData / collectPdfData / savePdfChunks / createDownloadFilePath
     expect(browser.downloads.download).toHaveBeenCalledWith(expect.objectContaining({ filename: `papers/${PDF_FILENAME}` }));
-  });
-
-  test("restores the folder chosen in an earlier session", async () => {
-    storedValues.downloadFolder = "papers";
-    await restoreChosenDownloadFolder();
-    expect(readDownloadFolder()).toBe("papers");
-  });
-
-  test("keeps the session folder when no folder was chosen earlier", async () => {
-    await restoreChosenDownloadFolder();
-    expect(readDownloadFolder()).toBe(SESSION_FOLDER_NAME);
   });
 });
 

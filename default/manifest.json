@@ -12,8 +12,7 @@
     "<all_urls>"
   ],
   "browser_action": {
-    "default_title": "Default extension",
-    "default_popup": "popup.html"
+    "default_title": "Default extension"
   },
   "background": {
     "scripts": ["src/status-report.js",

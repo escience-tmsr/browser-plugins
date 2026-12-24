@@ -1,4 +1,4 @@
-// this file is loaded by the status page, the popup and the background scripts,
+// this file is loaded by the status page and the background scripts,
 // but only the status page shows the progress table and the log
 const STATUS_VIEW_PAGE = "status-view.html";
 const PROGRESS_ELEMENT_ID = "progress";
@@ -13,6 +13,10 @@ const LOG_LINE_MESSAGE_TYPE = "status";
 const PROGRESS_REQUEST_MESSAGE_TYPE = "get-progress";
 const WATCH_MANUAL_TAB_MESSAGE_TYPE = "watch-manual-tab";
 const SAVE_PROGRESS_CSV_MESSAGE_TYPE = "save-progress-csv";
+const START_JOB_MESSAGE_TYPE = "start-job";
+const DOI_INPUT_ID = "doi-input";
+const PROCESS_DOI_BUTTON_ID = "process-doi";
+const MISSING_DOI_TEXT = "Please enter a DOI.";
 const START_DOI_LIST_MESSAGE_TYPE = "start-doi-list";
 const STOP_DOI_LIST_MESSAGE_TYPE = "stop-doi-list";
 const CSV_BUTTON_ID = "progress-csv";
@@ -191,6 +195,7 @@ function initStatusView() {
   }
   watchLinkClicks(findScrollArea(PROGRESS_ELEMENT_ID));
   document.getElementById(CSV_BUTTON_ID).addEventListener("click", requestProgressCsvSave);
+  watchDoiField(document.getElementById(DOI_INPUT_ID));
   watchDoiListButtons(document.getElementById(DOI_LIST_FILE_INPUT_ID));
   watchDownloadFolderField(document.getElementById(DOWNLOAD_FOLDER_INPUT_ID));
   browser.runtime.onMessage.addListener(handleStatusViewMessage);
@@ -256,7 +261,35 @@ function requestProgressCsvSave() {
     .catch(() => appendLogLine("Could not save the progress table as CSV."));
 }
 
-// the popup closes when it opens a file dialog, so the status tab opens it, through a hidden file input
+function watchDoiField(doiInput) {
+  document.getElementById(PROCESS_DOI_BUTTON_ID).addEventListener("click", () => startEnteredDoi(doiInput));
+  doiInput.addEventListener("keydown", (keyEvent) => startDoiOnEnter(keyEvent, doiInput));
+}
+
+// while an input method is composing text, Enter confirms that text
+function startDoiOnEnter(keyEvent, doiInput) {
+  if (keyEvent.key === "Enter" && !keyEvent.isComposing) {
+    startEnteredDoi(doiInput);
+  }
+}
+
+function startEnteredDoi(doiInput) {
+  const enteredDoi = doiInput.value.trim();
+  if (enteredDoi !== "") {
+    return requestDoiStart(doiInput, enteredDoi);
+  } else {
+    appendLogLine(MISSING_DOI_TEXT);
+  }
+}
+
+// the background reports an invalid DOI in the log itself
+function requestDoiStart(doiInput, enteredDoi) {
+  return browser.runtime.sendMessage({ type: START_JOB_MESSAGE_TYPE, doi: enteredDoi })
+    .then(() => { doiInput.value = ""; })
+    .catch(() => {});
+}
+
+// a file dialog is opened through a hidden file input
 function watchDoiListButtons(doiListFileInput) {
   document.getElementById(DOI_LIST_BUTTON_ID).addEventListener("click", () => doiListFileInput.click());
   doiListFileInput.addEventListener("change", () => startChosenDoiList(doiListFileInput));
@@ -332,7 +365,8 @@ if (typeof module !== "undefined") {
     STATUS_VIEW_PAGE, PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID, COUNT_ID_SUFFIX, NEW_ENTRIES_ID_SUFFIX, SCROLLED_CLASS,
     SCROLL_BOTTOM_TOLERANCE_PX, WATCH_MANUAL_TAB_MESSAGE_TYPE, EMPTY_TAB_URL, SAVE_PROGRESS_CSV_MESSAGE_TYPE,
     CSV_BUTTON_ID, START_DOI_LIST_MESSAGE_TYPE, STOP_DOI_LIST_MESSAGE_TYPE, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID,
-    STOP_DOI_LIST_BUTTON_ID, GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, SET_DOWNLOAD_FOLDER_MESSAGE_TYPE, DOWNLOAD_FOLDER_INPUT_ID,
+    STOP_DOI_LIST_BUTTON_ID, START_JOB_MESSAGE_TYPE, DOI_INPUT_ID, PROCESS_DOI_BUTTON_ID, MISSING_DOI_TEXT,
+    GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, SET_DOWNLOAD_FOLDER_MESSAGE_TYPE, DOWNLOAD_FOLDER_INPUT_ID,
     openOrFocusStatusTab, handleStatusViewMessage, initStatusView,
   };
 }

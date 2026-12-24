@@ -21,17 +21,17 @@ The properties of the extension should be shown now, including the status messag
 After these steps, the extension can be used for accessing paper PDFs via their DOIs:
 
 1. Access the extension by clicking on the jigsaw puzzle piece logo in the top right of the browser window: ![](../images/puzzle_piece.png "")
-2. A popup window appears, open the extension by clicking on its name: `Default extension`
-3. Fill in a DOI under `DOI` and click the `Process DOI` button, or press Enter. Here is an example DOI from the open access journal [JAIR](https://jair.org): 10.1613/jair.49
+2. Click on the extension's name, `Default extension`: its status tab opens, or comes to the front when it is open already
+3. Fill in a DOI in the field `DOI` above the progress table and click the `Process DOI` button, or press Enter. Here is an example DOI from the open access journal [JAIR](https://jair.org): 10.1613/jair.49
 4. The status tab (see below) has a `Download CSV` button, which saves the DOIs and the full paths of their saved PDFs in the file `doi-progress-<folder>.csv` in the session folder, `<folder>` being the folder's name.
 
-The extension will open the main web page associated with DOI, look for a button labeled PDF or Download on the page and try to download the PDF linked from the page. If successful, the PDF will be stored with the DOI as name (slashes replaced by underscores) in a session folder in the `Downloads` directory of the browser user. The folder is named after the time the extension started, as `tmsr-YYYYMMDD-HHMMSS`, for example `tmsr-20261203-040506`, and is shared by all DOIs until the extension is reloaded or Firefox is closed. Another folder in `Downloads` can be chosen in the field `Folder in Downloads` above the progress table, for example `papers` or `tmsr/workshop`: the name is used when the field is left or Enter is pressed, applies to the next saved file, and is remembered when Firefox is restarted. An empty field brings back the session folder. Firefox only lets the extension save files in `Downloads`, so a folder elsewhere on the computer cannot be chosen; names with `..` or with one of the characters `< > : " \ | ? *` are refused. A PDF that the website sends as a download is shown in the tab instead, so that the extension can save it in the session folder. When downloading fails, an error message will be displayed. 
+The extension will open the main web page associated with DOI, look for a button labeled PDF or Download on the page and try to download the PDF linked from the page. If successful, the PDF will be stored with the DOI as name (slashes replaced by underscores) in a session folder in the `Downloads` directory of the browser user. The folder is named after the time the extension started, as `tmsr-YYYYMMDD-HHMMSS`, for example `tmsr-20261203-040506`, and is shared by all DOIs until the extension is reloaded or Firefox is closed. Another folder in `Downloads` can be chosen in the field `Folder in Downloads` above the progress table, for example `papers` or `tmsr/workshop`: the name is used when the field is left or Enter is pressed, applies to the next saved file, until the extension is reloaded or Firefox is closed. An empty field brings back the session folder. Firefox only lets the extension save files in `Downloads`, so a folder elsewhere on the computer cannot be chosen; names with `..` or with one of the characters `< > : " \ | ? *` are refused. A PDF that the website sends as a download is shown in the tab instead, so that the extension can save it in the session folder. When downloading fails, an error message will be displayed. 
 
 Before visiting a page, the extension checks the website's robots.txt file, following [RFC 9309](https://www.rfc-editor.org/rfc/rfc9309), and does not visit pages that robots.txt disallows. A website whose robots.txt cannot be read (a server error, no answer within 10 seconds, or an HTML page instead of the file) is not visited at all. A website without a robots.txt file may be visited completely.
 
 ### Status table
 
-The popup closes as soon as another tab gets the focus, so the extension shows its progress in a separate status tab, named "DOI progress" and marked with the extension's icon. Clicking `Process DOI` opens this tab (or brings it to the front if it is already open), opens the DOI's web page in a background tab, so the status tab stays in view, and closes the popup. The status tab can also be opened without processing a DOI, with the `Open status table` button in the popup.
+The extension works in its own status tab, named "DOI progress" and marked with the extension's icon, which a click on the extension's name in the toolbar opens. Above the progress table, it has the field and button for processing a DOI, the buttons for processing a DOI list and for stopping, the field for the download folder and the `Download CSV` button. A DOI's web page is opened in a background tab, so the status tab stays in view.
 
 The status tab contains:
 
@@ -42,7 +42,7 @@ The status tab contains:
   * *pdf download*: was the PDF saved (result: the file name)? A download that is cancelled or breaks off is shown as `ACCESS_ERROR` with the reason.
 
   The status is `SUCCESS` (green), `NOT_FOUND` or `ACCESS_ERROR` (red, followed by the reason), `SKIPPED` (gray, for a link that led to another web page instead of a PDF) or `PENDING` (light blue, still waiting). A new row first appears as `PENDING: waiting for the page to load` while the DOI's page is loading; if the page has not loaded after 30 seconds, it is marked `ACCESS_ERROR: page did not load`. A DOI that has not finished after 2 minutes, not counting the time a PDF takes to download, is given up: its row shows `ACCESS_ERROR (time limit reached)` in the first stage that has not finished. Once a DOI has finished, which the log shows with a line such as `DOI finished: PDF saved`, the extension closes its tab. The `Stop` button next to the Progress heading stops a DOI that is being processed, and leaves its tab open. URLs in the table are links: clicking one opens the page in a new tab, so the status tab stays in place; moving the mouse over a cell shows its complete text.
-* **A log** with the status messages the popup shows, one per line, for as long as the status tab is open.
+* **A log** with the extension's status messages, one per line, for as long as the status tab is open.
 
 The table and the log each take up half of the status tab and scroll separately. Each keeps its newest entries at the bottom in view; after scrolling up to read older entries, the view stays put until it is scrolled back to the bottom. The headings show the number of table rows and log lines, a shadow under a heading shows that there are entries above the visible part, and a button such as "▼ 3 new lines" shows that entries arrived below it while scrolled up; clicking it jumps back to the bottom.
 
@@ -118,7 +118,7 @@ npm run test:coverage   # the tests with a coverage report
 
 | Source                         |     | Target                                | Task                    |
 |--------------------------------|-----|---------------------------------------|-------------------------|
-| popup                          | ->> | background: startJob                  | Open DOI page           |
+| status tab                     | ->> | background: startJob                  | Open DOI page           |
 | doi page                       | ->> | content-script: runStoredJob          |                         |
 | runStoredJob                   | ->> | content-script: followPdfLinkOrButton | Find PDF link or button |
 | followPdfLinkOrButton (link)   | ->> | send download_pdf_via_tab_capture     |                         |

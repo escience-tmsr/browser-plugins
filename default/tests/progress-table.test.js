@@ -28,7 +28,7 @@ const {
 } = require("../src/progress-table");
 
 function countBodyRows() {
-  return progressTable.renderProgressTableHtml().match(/<tr>/g).length - 1;
+  return progressTable.renderProgressTableHtml().match(/<tr data-/g).length;
 }
 
 // a comment before a check or a mock gives the path of calls from the tested function to the checked or mocked call
@@ -111,7 +111,21 @@ describe("renderProgressTableHtml", () => {
     progressTable.recordStage(DOI, SECOND_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, "http://example.com/2");
     const tableHtml = progressTable.renderProgressTableHtml();
     // renderRowHtml
-    expect(tableHtml.match(/<tr>/g)).toHaveLength(3);
+    expect(tableHtml.match(/<tr data-/g)).toHaveLength(2);
+  });
+
+  test("gives each row its doi and page number, for the status tab", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    const tableHtml = progressTable.renderProgressTableHtml();
+    // renderRowHtml / renderRowAttributes
+    expect(tableHtml).toContain(`<tr data-doi="${DOI}" data-page-number="${FIRST_PAGE_NUMBER}">`);
+  });
+
+  test("escapes the doi in the row attributes", () => {
+    progressTable.recordStage(UNSAFE_DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    const tableHtml = progressTable.renderProgressTableHtml();
+    // renderRowHtml / renderRowAttributes
+    expect(tableHtml).toContain('data-doi="&lt;script&gt;doi&lt;/script&gt;"');
   });
 
   test("includes the recorded doi, page number, and result values", () => {

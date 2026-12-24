@@ -14,8 +14,8 @@ const PROGRESS_REQUEST_MESSAGE_TYPE = "get-progress";
 const WATCH_MANUAL_TAB_MESSAGE_TYPE = "watch-manual-tab";
 const SAVE_PROGRESS_CSV_MESSAGE_TYPE = "save-progress-csv";
 const START_JOB_MESSAGE_TYPE = "start-job";
-const DOI_INPUT_ID = "doi-input";
-const PROCESS_DOI_BUTTON_ID = "process-doi";
+const PROCESS_SINGLE_DOI_BUTTON_ID = "process-single-doi";
+const DOI_PROMPT_TEXT = "DOI to process, such as 10.1613/jair.49:";
 const MISSING_DOI_TEXT = "Please enter a DOI.";
 const START_DOI_LIST_MESSAGE_TYPE = "start-doi-list";
 const STOP_DOI_LIST_MESSAGE_TYPE = "stop-doi-list";
@@ -29,7 +29,10 @@ const DOI_LIST_LINE_BREAK_PATTERN = /\r\n|\r|\n/;
 const DOI_LIST_COMMENT_START = "#";
 const GET_DOWNLOAD_FOLDER_MESSAGE_TYPE = "get-download-folder";
 const SET_DOWNLOAD_FOLDER_MESSAGE_TYPE = "set-download-folder";
-const DOWNLOAD_FOLDER_INPUT_ID = "download-folder";
+const DOWNLOAD_FOLDER_BUTTON_ID = "download-folder";
+const DOWNLOADS_FOLDER_PREFIX = "Downloads/";
+const DOWNLOAD_FOLDER_PROMPT_TEXT = "Folder in Downloads for the PDFs and the CSV:";
+const ILLEGAL_FOLDER_NAME_TEXT = `Illegal name. ${DOWNLOAD_FOLDER_PROMPT_TEXT}`;
 const PRIMARY_MOUSE_BUTTON = 0;
 const MIDDLE_MOUSE_BUTTON = 1;
 const EMPTY_TAB_URL = "about:blank";
@@ -44,9 +47,11 @@ const SHOWN_PARTS_CHOICES = {
 const DOI_WITH_PDF_CLASS = "status-success";
 const ENTRY_KINDS = {
   [PROGRESS_ELEMENT_ID]: {
-    singularName: "row", pluralName: "rows", countEntries: countTableBodyRows, listOtherCounts: listDoiCounts,
+    singularName: "row", pluralName: "rows", countEntries: countTableBodyRows, listHeadingCounts: listDoiCounts,
   },
-  [LOG_ELEMENT_ID]: { singularName: "line", pluralName: "lines", countEntries: countLogLines, listOtherCounts: () => [] },
+  [LOG_ELEMENT_ID]: {
+    singularName: "line", pluralName: "lines", countEntries: countLogLines, listHeadingCounts: listLogLineCount,
+  },
 };
 
 const seenEntryCounts = { [PROGRESS_ELEMENT_ID]: 0, [LOG_ELEMENT_ID]: 0 };
@@ -127,8 +132,7 @@ function refreshIndicators(scrollArea) {
 }
 
 function setHeadingText(scrollArea) {
-  const entriesLabel = formatEntriesLabel(scrollArea, countEntries(scrollArea));
-  const headingCounts = [entriesLabel, ...getEntryKind(scrollArea).listOtherCounts(scrollArea)];
+  const headingCounts = getEntryKind(scrollArea).listHeadingCounts(scrollArea);
   findHeadingCountElement(scrollArea).textContent = `(${headingCounts.join(", ")})`;
 }
 
@@ -170,6 +174,10 @@ function formatDoiCount(doiCount) {
 
 function countDistinctTexts(tableCells) {
   return new Set(tableCells.map((tableCell) => tableCell.textContent)).size;
+}
+
+function listLogLineCount(logArea) {
+  return [formatEntriesLabel(logArea, countLogLines(logArea))];
 }
 
 function countLogLines(logArea) {
@@ -226,12 +234,13 @@ function initStatusView() {
   watchLinkClicks(findScrollArea(PROGRESS_ELEMENT_ID));
   document.getElementById(CSV_BUTTON_ID).addEventListener("click", requestProgressCsvSave);
   document.getElementById(REORGANIZE_BUTTON_ID).addEventListener("click", requestProgressReorganization);
-  watchDoiField(document.getElementById(DOI_INPUT_ID));
+  document.getElementById(PROCESS_SINGLE_DOI_BUTTON_ID).addEventListener("click", () => askForDoi(DOI_PROMPT_TEXT));
   watchDoiListButtons(document.getElementById(DOI_LIST_FILE_INPUT_ID));
-  watchDownloadFolderField(document.getElementById(DOWNLOAD_FOLDER_INPUT_ID));
+  const folderButton = document.getElementById(DOWNLOAD_FOLDER_BUTTON_ID);
+  watchDownloadFolderButton(folderButton);
   watchShownPartsChoice(document.getElementById(SHOWN_PARTS_SELECT_ID));
   browser.runtime.onMessage.addListener(handleStatusViewMessage);
-  return Promise.all([requestCurrentProgress(), requestDownloadFolder(document.getElementById(DOWNLOAD_FOLDER_INPUT_ID))]);
+  return Promise.all([requestCurrentProgress(), requestDownloadFolder(folderButton)]);
 }
 
 function watchScrolling(scrollArea) {
@@ -310,32 +319,26 @@ function forgetUnseenEntries(scrollArea) {
   updateNewEntriesButton(scrollArea);
 }
 
-function watchDoiField(doiInput) {
-  document.getElementById(PROCESS_DOI_BUTTON_ID).addEventListener("click", () => startEnteredDoi(doiInput));
-  doiInput.addEventListener("keydown", (keyEvent) => startDoiOnEnter(keyEvent, doiInput));
-}
-
-// while an input method is composing text, Enter confirms that text
-function startDoiOnEnter(keyEvent, doiInput) {
-  if (keyEvent.key === "Enter" && !keyEvent.isComposing) {
-    startEnteredDoi(doiInput);
+// Firefox's input box gives null for Cancel, which asks nothing more
+function askForDoi(promptText) {
+  const promptAnswer = prompt(promptText, "");
+  if (promptAnswer !== null) {
+    return startAnsweredDoi(promptAnswer.trim());
   }
 }
 
-function startEnteredDoi(doiInput) {
-  const enteredDoi = doiInput.value.trim();
+// an empty answer opens the input box again
+function startAnsweredDoi(enteredDoi) {
   if (enteredDoi !== "") {
-    return requestDoiStart(doiInput, enteredDoi);
+    return requestDoiStart(enteredDoi);
   } else {
-    appendLogLine(MISSING_DOI_TEXT);
+    return askForDoi(MISSING_DOI_TEXT);
   }
 }
 
 // the background reports an invalid DOI in the log itself
-function requestDoiStart(doiInput, enteredDoi) {
-  return browser.runtime.sendMessage({ type: START_JOB_MESSAGE_TYPE, doi: enteredDoi })
-    .then(() => { doiInput.value = ""; })
-    .catch(() => {});
+function requestDoiStart(enteredDoi) {
+  return browser.runtime.sendMessage({ type: START_JOB_MESSAGE_TYPE, doi: enteredDoi }).catch(() => {});
 }
 
 // a file dialog is opened through a hidden file input
@@ -372,15 +375,33 @@ function requestDoiListStop() {
 }
 
 // the field's text is used when the field is left or Enter is pressed, not while it is being typed
-function watchDownloadFolderField(folderInput) {
-  folderInput.addEventListener("change", () => requestDownloadFolderChange(folderInput));
+// the input box starts with the folder in use, so it is easy to change a little
+function watchDownloadFolderButton(folderButton) {
+  folderButton.addEventListener("click", () => askForDownloadFolder(folderButton, DOWNLOAD_FOLDER_PROMPT_TEXT,
+                                                                    folderButton.dataset.folderName));
+}
+
+// Firefox's input box gives null for Cancel, which leaves the folder as it is
+function askForDownloadFolder(folderButton, promptText, proposedFolderName) {
+  const promptAnswer = prompt(promptText, proposedFolderName ?? "");
+  if (promptAnswer !== null) {
+    return requestDownloadFolderChange(folderButton, promptAnswer);
+  }
 }
 
 // the background checks the name, and answers with the folder in use, which is the old one for a refused name
-function requestDownloadFolderChange(folderInput) {
-  return browser.runtime.sendMessage({ type: SET_DOWNLOAD_FOLDER_MESSAGE_TYPE, folderName: folderInput.value })
-    .then((folderResponse) => showDownloadFolder(folderInput, folderResponse))
+function requestDownloadFolderChange(folderButton, requestedFolderName) {
+  return browser.runtime.sendMessage({ type: SET_DOWNLOAD_FOLDER_MESSAGE_TYPE, folderName: requestedFolderName })
+    .then((folderResponse) => showChosenDownloadFolder(folderButton, requestedFolderName, folderResponse))
     .catch(() => appendLogLine("Could not change the download folder."));
+}
+
+// a refused name opens the input box again, with the refused name to correct
+function showChosenDownloadFolder(folderButton, requestedFolderName, folderResponse) {
+  showDownloadFolder(folderButton, folderResponse);
+  if (!folderResponse.folderNameAccepted) {
+    return askForDownloadFolder(folderButton, ILLEGAL_FOLDER_NAME_TEXT, requestedFolderName);
+  }
 }
 
 function watchShownPartsChoice(shownPartsSelect) {
@@ -405,15 +426,19 @@ function showOrHidePart(scrollArea, isChosen) {
   }
 }
 
-// without an answer from the background, the field stays empty
-function requestDownloadFolder(folderInput) {
+// without an answer from the background, the button shows only Downloads
+function requestDownloadFolder(folderButton) {
   return browser.runtime.sendMessage({ type: GET_DOWNLOAD_FOLDER_MESSAGE_TYPE })
-    .then((folderResponse) => showDownloadFolder(folderInput, folderResponse))
+    .then((folderResponse) => showDownloadFolder(folderButton, folderResponse))
     .catch(() => {});
 }
 
-function showDownloadFolder(folderInput, folderResponse) {
-  folderInput.value = folderResponse.downloadFolder;
+// a long name is cut off on the button, so the tooltip shows it in full
+function showDownloadFolder(folderButton, folderResponse) {
+  const folderPath = DOWNLOADS_FOLDER_PREFIX + folderResponse.downloadFolder;
+  folderButton.dataset.folderName = folderResponse.downloadFolder;
+  folderButton.textContent = `📁 ${folderPath}`;
+  folderButton.title = `The PDFs and the CSV are saved in ${folderPath}; click to change the folder`;
 }
 
 // a reopened status tab shows the current table without waiting for the next update;
@@ -437,8 +462,9 @@ if (typeof module !== "undefined") {
     SCROLL_BOTTOM_TOLERANCE_PX, WATCH_MANUAL_TAB_MESSAGE_TYPE, EMPTY_TAB_URL, SAVE_PROGRESS_CSV_MESSAGE_TYPE,
     CSV_BUTTON_ID, REORGANIZE_PROGRESS_MESSAGE_TYPE, REORGANIZE_BUTTON_ID, START_DOI_LIST_MESSAGE_TYPE,
     STOP_DOI_LIST_MESSAGE_TYPE, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID,
-    STOP_DOI_LIST_BUTTON_ID, START_JOB_MESSAGE_TYPE, DOI_INPUT_ID, PROCESS_DOI_BUTTON_ID, MISSING_DOI_TEXT,
-    GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, SET_DOWNLOAD_FOLDER_MESSAGE_TYPE, DOWNLOAD_FOLDER_INPUT_ID, SHOWN_PARTS_SELECT_ID,
+    STOP_DOI_LIST_BUTTON_ID, START_JOB_MESSAGE_TYPE, PROCESS_SINGLE_DOI_BUTTON_ID, DOI_PROMPT_TEXT, MISSING_DOI_TEXT,
+    GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, SET_DOWNLOAD_FOLDER_MESSAGE_TYPE, DOWNLOAD_FOLDER_BUTTON_ID, DOWNLOAD_FOLDER_PROMPT_TEXT,
+    ILLEGAL_FOLDER_NAME_TEXT, SHOWN_PARTS_SELECT_ID,
     openOrFocusStatusTab, handleStatusViewMessage, initStatusView,
   };
 }

@@ -2,7 +2,8 @@ const { STATUS_SUCCESS, STATUS_NOT_FOUND } = require("../src/progress-table");
 const {
   STATUS_VIEW_PAGE, PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID, COUNT_ID_SUFFIX, NEW_ENTRIES_ID_SUFFIX, SCROLLED_CLASS,
   SCROLL_BOTTOM_TOLERANCE_PX, CSV_BUTTON_ID, REORGANIZE_BUTTON_ID, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID,
-  STOP_DOI_LIST_BUTTON_ID, DOWNLOAD_FOLDER_INPUT_ID, DOI_INPUT_ID, PROCESS_DOI_BUTTON_ID, MISSING_DOI_TEXT,
+  STOP_DOI_LIST_BUTTON_ID, DOWNLOAD_FOLDER_BUTTON_ID, DOWNLOAD_FOLDER_PROMPT_TEXT, ILLEGAL_FOLDER_NAME_TEXT,
+  PROCESS_SINGLE_DOI_BUTTON_ID, DOI_PROMPT_TEXT, MISSING_DOI_TEXT,
   SHOWN_PARTS_SELECT_ID,
 } = require("../src/status-view");
 
@@ -40,10 +41,10 @@ function setUpStatusPage() {
   document.body.innerHTML = `<button id="${CSV_BUTTON_ID}"></button><button id="${DOI_LIST_BUTTON_ID}"></button>` +
     `<button id="${REORGANIZE_BUTTON_ID}"></button>` +
     `<button id="${STOP_DOI_LIST_BUTTON_ID}"></button><input type="file" id="${DOI_LIST_FILE_INPUT_ID}" hidden>` +
-    `<input type="text" id="${DOWNLOAD_FOLDER_INPUT_ID}">` +
+    `<button id="${DOWNLOAD_FOLDER_BUTTON_ID}"></button>` +
     `<select id="${SHOWN_PARTS_SELECT_ID}"><option value="both" selected></option><option value="progress"></option>` +
     `<option value="log"></option></select>` +
-    `<input type="text" id="${DOI_INPUT_ID}"><button id="${PROCESS_DOI_BUTTON_ID}"></button>` +
+    `<button id="${PROCESS_SINGLE_DOI_BUTTON_ID}"></button>` +
     createPaneHtml(PROGRESS_ELEMENT_ID) + createPaneHtml(LOG_ELEMENT_ID);
 }
 
@@ -248,11 +249,11 @@ describe("scroll indicators", () => {
     await statusView.initStatusView();
   });
 
-  test("the headings count the table rows and log lines", () => {
+  test("the headings count the DOIs and the log lines", () => {
     statusView.handleStatusViewMessage({ type: "progress-update", html: TWO_ROWS_HTML });
     sendLogLines(LOG_TEXTS);
     // replaceProgressTable or appendLogLine / updateAndFollowBottom / refreshIndicators / setHeadingText
-    expect(readCountText(PROGRESS_ELEMENT_ID)).toBe("(2 rows, 2 DOIs, 1 with PDF)");
+    expect(readCountText(PROGRESS_ELEMENT_ID)).toBe("(2 DOIs, 1 with PDF)");
     expect(readCountText(LOG_ELEMENT_ID)).toBe(`(${LOG_TEXTS.length} lines)`);
   });
 
@@ -265,21 +266,21 @@ describe("scroll indicators", () => {
     }).join("");
     statusView.handleStatusViewMessage({ type: "progress-update", html: `<table><tbody>${doiRowsHtml}</tbody></table>` });
     // replaceProgressTable / updateAndFollowBottom / refreshIndicators / setHeadingText / listDoiCounts
-    expect(readCountText(PROGRESS_ELEMENT_ID)).toBe("(3 rows, 2 DOIs, 1 with PDF)");
+    expect(readCountText(PROGRESS_ELEMENT_ID)).toBe("(2 DOIs, 1 with PDF)");
   });
 
   test("an empty table counts no DOIs", () => {
     // initStatusView / watchScrolling / refreshIndicators / setHeadingText / listDoiCounts / formatDoiCount
-    expect(readCountText(PROGRESS_ELEMENT_ID)).toBe("(0 rows, 0 DOIs, 0 with PDF)");
+    expect(readCountText(PROGRESS_ELEMENT_ID)).toBe("(0 DOIs, 0 with PDF)");
   });
 
   test("a count of one uses the singular", () => {
     statusView.handleStatusViewMessage({ type: "status", text: LOG_TEXT });
-    // appendLogLine / updateAndFollowBottom / refreshIndicators / setHeadingText / formatEntriesLabel / chooseEntryName
+    // appendLogLine / updateAndFollowBottom / refreshIndicators / setHeadingText / listLogLineCount / formatEntriesLabel
     expect(readCountText(LOG_ELEMENT_ID)).toBe("(1 line)");
     statusView.handleStatusViewMessage({ type: "progress-update", html: TABLE_HTML });
     // replaceProgressTable / updateAndFollowBottom / refreshIndicators / setHeadingText / listDoiCounts / formatDoiCount
-    expect(readCountText(PROGRESS_ELEMENT_ID)).toBe("(1 row, 1 DOI, 1 with PDF)");
+    expect(readCountText(PROGRESS_ELEMENT_ID)).toBe("(1 DOI, 1 with PDF)");
   });
 
   test("the shadow shows while the content is scrolled down", () => {
@@ -588,11 +589,13 @@ describe("processing a DOI list", () => {
 describe("processing a single DOI", () => {
   const ENTERED_DOI = "10.1613/jair.49";
 
-  function findDoiInput() {
-    return document.getElementById(DOI_INPUT_ID);
+  function answerInputBoxes(promptAnswers) {
+    global.prompt = jest.fn();
+    promptAnswers.forEach((promptAnswer) => global.prompt.mockReturnValueOnce(promptAnswer));
   }
 
-  function waitForDoiRequest() {
+  function clickProcessSingleDoi() {
+    document.getElementById(PROCESS_SINGLE_DOI_BUTTON_ID).click();
     return new Promise((resolve) => setTimeout(resolve, 0));
   }
 
@@ -602,44 +605,41 @@ describe("processing a single DOI", () => {
     browser.runtime.sendMessage.mockClear();
   });
 
-  test("asks the background to process the entered DOI, and empties the field", async () => {
-    findDoiInput().value = `  ${ENTERED_DOI} `;
-    document.getElementById(PROCESS_DOI_BUTTON_ID).click();
-    await waitForDoiRequest();
-    // watchDoiField / startEnteredDoi / requestDoiStart
-    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "start-job", doi: ENTERED_DOI });
-    expect(findDoiInput().value).toBe("");
-  });
-
-  test("processes the entered DOI when Enter is pressed, but not while an input method is composing text", async () => {
-    findDoiInput().value = ENTERED_DOI;
-    findDoiInput().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true }));
-    findDoiInput().dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
-    await waitForDoiRequest();
-    // watchDoiField / startDoiOnEnter / startEnteredDoi / requestDoiStart
-    expect(browser.runtime.sendMessage).not.toHaveBeenCalled();
-    findDoiInput().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
-    await waitForDoiRequest();
+  test("asks for a DOI in an empty input box, and asks the background to process it", async () => {
+    answerInputBoxes([`  ${ENTERED_DOI} `]);
+    await clickProcessSingleDoi();
+    // askForDoi
+    expect(prompt).toHaveBeenCalledWith(DOI_PROMPT_TEXT, "");
+    // askForDoi / startAnsweredDoi / requestDoiStart
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "start-job", doi: ENTERED_DOI });
   });
 
-  test("asks for a DOI in the log when the field is empty", async () => {
-    findDoiInput().value = "   ";
-    document.getElementById(PROCESS_DOI_BUTTON_ID).click();
-    await waitForDoiRequest();
-    // watchDoiField / startEnteredDoi / appendLogLine
-    expect(findLogArea().textContent).toBe(MISSING_DOI_TEXT);
-    // watchDoiField / startEnteredDoi / requestDoiStart
+  test("asks again for a DOI after an empty answer", async () => {
+    answerInputBoxes(["   ", ENTERED_DOI]);
+    await clickProcessSingleDoi();
+    // askForDoi / startAnsweredDoi / askForDoi
+    expect(prompt.mock.calls).toEqual([[DOI_PROMPT_TEXT, ""], [MISSING_DOI_TEXT, ""]]);
+    // askForDoi / startAnsweredDoi / askForDoi / startAnsweredDoi / requestDoiStart
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "start-job", doi: ENTERED_DOI });
+  });
+
+  test("does nothing when the input box is cancelled, also after an empty answer", async () => {
+    answerInputBoxes(["", null]);
+    await clickProcessSingleDoi();
+    // askForDoi / startAnsweredDoi / askForDoi
+    expect(prompt).toHaveBeenCalledTimes(2);
+    // askForDoi / startAnsweredDoi / requestDoiStart
     expect(browser.runtime.sendMessage).not.toHaveBeenCalled();
   });
 
-  test("keeps the entered DOI when the background does not accept it", async () => {
-    // watchDoiField / startEnteredDoi / requestDoiStart
+  test("leaves a DOI that the background does not accept to the background's log line", async () => {
+    // askForDoi / startAnsweredDoi / requestDoiStart
     browser.runtime.sendMessage.mockRejectedValue(new Error('Invalid DOI: "???"'));
-    findDoiInput().value = "???";
-    document.getElementById(PROCESS_DOI_BUTTON_ID).click();
-    await waitForDoiRequest();
-    expect(findDoiInput().value).toBe("???");
+    answerInputBoxes(["???"]);
+    await clickProcessSingleDoi();
+    // askForDoi
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(findLogArea().textContent).toBe("");
   });
 });
 
@@ -706,11 +706,23 @@ describe("choosing the shown parts", () => {
 });
 
 describe("the download folder", () => {
-  function findFolderInput() {
-    return document.getElementById(DOWNLOAD_FOLDER_INPUT_ID);
+  function findFolderButton() {
+    return document.getElementById(DOWNLOAD_FOLDER_BUTTON_ID);
   }
 
-  function waitForFolderRequest() {
+  function answerInputBoxes(promptAnswers) {
+    global.prompt = jest.fn();
+    promptAnswers.forEach((promptAnswer) => global.prompt.mockReturnValueOnce(promptAnswer));
+  }
+
+  // the background's answers to the folder names in the order they are sent
+  function answerFolderChanges(folderResponses) {
+    browser.runtime.sendMessage.mockReset();
+    folderResponses.forEach((folderResponse) => browser.runtime.sendMessage.mockResolvedValueOnce(folderResponse));
+  }
+
+  function clickFolderButton() {
+    findFolderButton().click();
     return new Promise((resolve) => setTimeout(resolve, 0));
   }
 
@@ -719,53 +731,66 @@ describe("the download folder", () => {
     await statusView.initStatusView();
   });
 
-  test("shows the folder in use when the status tab opens", () => {
+  test("shows the folder in use on the button, and in full in its tooltip, when the status tab opens", () => {
     // requestDownloadFolder / showDownloadFolder
-    expect(findFolderInput().value).toBe(SESSION_FOLDER);
+    expect(findFolderButton().textContent).toBe(`📁 Downloads/${SESSION_FOLDER}`);
+    expect(findFolderButton().title)
+      .toBe(`The PDFs and the CSV are saved in Downloads/${SESSION_FOLDER}; click to change the folder`);
   });
 
-  // jsdom does not leave fields, so the change event that Firefox sends then is sent by hand
-  function changeFolderField(folderName) {
-    findFolderInput().value = folderName;
-    findFolderInput().dispatchEvent(new Event("change"));
-  }
-
-  test("asks the background to use the changed folder, and shows the folder in use", async () => {
-    // requestDownloadFolderChange
-    browser.runtime.sendMessage.mockResolvedValue({ downloadFolder: "papers" });
-    changeFolderField(" papers ");
-    await waitForFolderRequest();
-    // watchDownloadFolderField / requestDownloadFolderChange
+  test("asks for a folder, starting with the folder in use, and shows the folder that the background uses", async () => {
+    answerInputBoxes([" papers "]);
+    answerFolderChanges([{ downloadFolder: "papers", folderNameAccepted: true }]);
+    await clickFolderButton();
+    // watchDownloadFolderButton / askForDownloadFolder
+    expect(prompt).toHaveBeenCalledWith(DOWNLOAD_FOLDER_PROMPT_TEXT, SESSION_FOLDER);
+    // watchDownloadFolderButton / askForDownloadFolder / requestDownloadFolderChange
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "set-download-folder", folderName: " papers " });
-    // watchDownloadFolderField / requestDownloadFolderChange / showDownloadFolder
-    expect(findFolderInput().value).toBe("papers");
+    // watchDownloadFolderButton / askForDownloadFolder / requestDownloadFolderChange / showChosenDownloadFolder / showDownloadFolder
+    expect(findFolderButton().textContent).toBe("📁 Downloads/papers");
+    expect(prompt).toHaveBeenCalledTimes(1);
   });
 
-  test("does not use the text while it is being typed", async () => {
+  test("asks again, with the refused name, after an illegal name", async () => {
+    answerInputBoxes(["a:b", "a-b"]);
+    answerFolderChanges([
+      { downloadFolder: SESSION_FOLDER, folderNameAccepted: false }, { downloadFolder: "a-b", folderNameAccepted: true },
+    ]);
+    await clickFolderButton();
+    // watchDownloadFolderButton / askForDownloadFolder / requestDownloadFolderChange / showChosenDownloadFolder / askForDownloadFolder
+    expect(prompt.mock.calls).toEqual([[DOWNLOAD_FOLDER_PROMPT_TEXT, SESSION_FOLDER], [ILLEGAL_FOLDER_NAME_TEXT, "a:b"]]);
+    expect(ILLEGAL_FOLDER_NAME_TEXT).toMatch(/^Illegal name/);
+    // ... / showChosenDownloadFolder / askForDownloadFolder / requestDownloadFolderChange / showChosenDownloadFolder / showDownloadFolder
+    expect(findFolderButton().textContent).toBe("📁 Downloads/a-b");
+  });
+
+  test("leaves the folder as it is when the input box is cancelled", async () => {
+    answerInputBoxes([null]);
     browser.runtime.sendMessage.mockClear();
-    findFolderInput().value = "pap";
-    findFolderInput().dispatchEvent(new Event("input"));
-    await waitForFolderRequest();
-    // watchDownloadFolderField / requestDownloadFolderChange
+    await clickFolderButton();
+    // watchDownloadFolderButton / askForDownloadFolder / requestDownloadFolderChange
     expect(browser.runtime.sendMessage).not.toHaveBeenCalled();
+    expect(findFolderButton().textContent).toBe(`📁 Downloads/${SESSION_FOLDER}`);
   });
 
   test("reports in the log when the folder cannot be changed", async () => {
-    // requestDownloadFolderChange
+    answerInputBoxes(["papers"]);
+    // watchDownloadFolderButton / askForDownloadFolder / requestDownloadFolderChange
     browser.runtime.sendMessage.mockRejectedValue(new Error("no receiver"));
-    changeFolderField("papers");
-    await waitForFolderRequest();
-    // watchDownloadFolderField / requestDownloadFolderChange / appendLogLine
+    await clickFolderButton();
+    // watchDownloadFolderButton / askForDownloadFolder / requestDownloadFolderChange / appendLogLine
     expect(findLogArea().textContent).toBe("Could not change the download folder.");
   });
 
-  test("leaves the field empty when the background has no answer", async () => {
+  test("starts the input box empty when the background has not told the folder in use", async () => {
     setUpStatusPage();
     // requestDownloadFolder
     browser.runtime.sendMessage.mockRejectedValue(new Error("no receiver"));
     await statusView.initStatusView();
-    // requestDownloadFolder / showDownloadFolder
-    expect(findFolderInput().value).toBe("");
+    answerInputBoxes([null]);
+    await clickFolderButton();
+    // watchDownloadFolderButton / askForDownloadFolder
+    expect(prompt).toHaveBeenCalledWith(DOWNLOAD_FOLDER_PROMPT_TEXT, "");
   });
 });
 

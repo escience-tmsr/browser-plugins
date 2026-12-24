@@ -41,7 +41,7 @@ The status tab contains:
   * *pdf capture*: did following the link or clicking the button give a PDF (result: the URL it came from)? A link, button or page that leads to a page disallowed by robots.txt is shown here as blocked too, with the blocked URL as result.
   * *pdf download*: was the PDF saved (result: the file name)? A download that is cancelled or breaks off is shown as `ACCESS_ERROR` with the reason.
 
-  The status is `SUCCESS` (green), `NOT_FOUND` or `ACCESS_ERROR` (red, followed by the reason), `SKIPPED` (gray, for a link that led to another web page instead of a PDF) or `PENDING` (light blue, still waiting). A new row first appears as `PENDING: waiting for the page to load` while the DOI's page is loading; if the page has not loaded after 30 seconds, it is marked `ACCESS_ERROR: page did not load`. A DOI that has not finished after 2 minutes, not counting the time a PDF takes to download, is given up: its row shows `ACCESS_ERROR (time limit reached)` in the first stage that has not finished. Once a DOI has finished, which the log shows with a line such as `DOI finished: PDF saved`, the extension leaves its tab alone. URLs in the table are links: clicking one opens the page in a new tab, so the status tab stays in place; moving the mouse over a cell shows its complete text.
+  The status is `SUCCESS` (green), `NOT_FOUND` or `ACCESS_ERROR` (red, followed by the reason), `SKIPPED` (gray, for a link that led to another web page instead of a PDF) or `PENDING` (light blue, still waiting). A new row first appears as `PENDING: waiting for the page to load` while the DOI's page is loading; if the page has not loaded after 30 seconds, it is marked `ACCESS_ERROR: page did not load`. A DOI that has not finished after 2 minutes, not counting the time a PDF takes to download, is given up: its row shows `ACCESS_ERROR (time limit reached)` in the first stage that has not finished. Once a DOI has finished, which the log shows with a line such as `DOI finished: PDF saved`, the extension closes its tab. The `Stop` button next to the Progress heading stops a DOI that is being processed, and leaves its tab open. URLs in the table are links: clicking one opens the page in a new tab, so the status tab stays in place; moving the mouse over a cell shows its complete text.
 * **A log** with the status messages the popup shows, one per line, for as long as the status tab is open.
 
 The table and the log each take up half of the status tab and scroll separately. Each keeps its newest entries at the bottom in view; after scrolling up to read older entries, the view stays put until it is scrolled back to the bottom. The headings show the number of table rows and log lines, a shadow under a heading shows that there are entries above the visible part, and a button such as "▼ 3 new lines" shows that entries arrived below it while scrolled up; clicking it jumps back to the bottom.
@@ -49,6 +49,18 @@ The table and the log each take up half of the status tab and scroll separately.
 The `Download CSV` button next to the Progress heading saves the table's DOIs as a CSV file, with one line per DOI and the full path of its saved PDF, also when the PDF was downloaded by hand. A DOI without a saved PDF gets an empty path, and a DOI with more than one saved PDF gets a line for each.
 
 The table is kept by the extension's background script, so closing and reopening the status tab shows the table again. It is emptied when the extension is reloaded.
+
+### Processing a list of DOIs
+
+The `Process DOI list` button next to the Progress heading processes the DOIs of a text file, one after the other. The file has one DOI per line; empty lines and lines starting with `#` are skipped, and so are invalid DOIs and DOIs that appear more than once. For example:
+
+```
+# DOIs from the workshop
+10.1613/jair.49
+10.1016/j.artint.2021.103535
+```
+
+The log shows the start of the list, such as `Processing 12 DOIs (skipped: 1 invalid, 2 duplicates)`, and each DOI as it starts, such as `DOI 3 of 12: 10.1613/jair.49`. A DOI starts 5 seconds after the previous one has finished, which is gentler on websites that several DOIs of the list come from, and the tab of a finished DOI is closed. The `Stop` button stops the list. Links in the table can be clicked and PDFs downloaded by hand while the list is being processed.
 
 ### Downloading by hand
 
@@ -63,7 +75,7 @@ The extension only watches: it does not search, click or load anything in these 
 ### Known limitations
 
 * This browser extension only works with the Firefox web browser
-* One DOI is processed at a time. Starting a new DOI while another is still being processed stops the first one.
+* One DOI is processed at a time. Starting a new DOI or DOI list while another is still being processed stops the first one.
 * When a button (not a link) opens the PDF in a new tab, the extension does not capture it; the capture is reported as failed after 15 seconds.
 * When the same DOI is processed twice, the second run overwrites the first run's table cells only where it records something new.
 * robots.txt files are kept for 24 hours (10 minutes when they could not be read), so changes to a website's robots.txt may take a day to have effect.

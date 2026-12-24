@@ -97,6 +97,7 @@ describe("startJob", () => {
     global.browser.tabs = {
       create: jest.fn().mockResolvedValue({ id: TAB_ID }),
       update: jest.fn().mockResolvedValue({ id: TAB_ID }),
+      remove: jest.fn().mockResolvedValue(undefined),
     };
     // startJobForDoi / openDoiPageInBackgroundTab / storeJobForTab
     global.browser.storage = { local: { set: jest.fn().mockResolvedValue(undefined) } };
@@ -701,7 +702,11 @@ describe("the time limit of a job", () => {
   beforeEach(() => {
     jest.useFakeTimers();
     // startJobForDoi / openDoiPageInBackgroundTab
-    global.browser.tabs = { create: jest.fn().mockResolvedValue({ id: TAB_ID }), update: jest.fn().mockResolvedValue({ id: TAB_ID }) };
+    global.browser.tabs = {
+      create: jest.fn().mockResolvedValue({ id: TAB_ID }),
+      update: jest.fn().mockResolvedValue({ id: TAB_ID }),
+      remove: jest.fn().mockResolvedValue(undefined),
+    };
     // startJobForDoi / openDoiPageInBackgroundTab / startJobInTab / storeJobForTab and finishJob / markJobFinished
     mockStorage({});
   });
@@ -894,7 +899,7 @@ describe("a list of DOIs", () => {
   test("starts with its first DOI, skipping invalid lines and duplicates", async () => {
     await startDoiList([FIRST_DOI, "???", `doi:${FIRST_DOI}`, SECOND_DOI]);
     // startUniqueDois
-    expect(self.reportStatus).toHaveBeenCalledWith("Processing a list of 2 DOIs (skipped: 1 invalid, 1 duplicates)");
+    expect(self.reportStatus).toHaveBeenCalledWith("Processing 2 DOIs (skipped: 1 invalid, 1 duplicates)");
     // startUniqueDois / startCurrentListDoi
     expect(self.reportStatus).toHaveBeenCalledWith(`DOI 1 of 2: ${FIRST_DOI}`);
     expect(global.runningJobDoi).toBe(FIRST_DOI);
@@ -937,7 +942,7 @@ describe("a list of DOIs", () => {
     await startDoiList([FIRST_DOI]);
     await finishJob(FIRST_DOI, "PDF saved");
     // continueDoiList / startNextListDoiAfterPause
-    expect(self.reportStatus).toHaveBeenCalledWith("Finished the list of 1 DOIs");
+    expect(self.reportStatus).toHaveBeenCalledWith("Finished processing 1 DOI");
     expect(global.runningDoiList).toBeNull();
   });
 
@@ -952,9 +957,9 @@ describe("a list of DOIs", () => {
     await startDoiList([FIRST_DOI, SECOND_DOI]);
     await stopDoiList();
     // stopRunningDoiList
-    expect(self.reportStatus).toHaveBeenCalledWith("Stopped the list after 0 of 2 DOIs");
+    expect(self.reportStatus).toHaveBeenCalledWith("Stopped after 0 of 2 DOIs");
     // stopRunningDoiList / finishJob
-    expect(self.reportStatus).toHaveBeenCalledWith("DOI finished: list stopped");
+    expect(self.reportStatus).toHaveBeenCalledWith("DOI finished: stopped");
     jest.advanceTimersByTime(LIST_PAUSE_MS);
     expect(self.reportStatus).not.toHaveBeenCalledWith(`DOI 2 of 2: ${SECOND_DOI}`);
   });
@@ -964,7 +969,7 @@ describe("a list of DOIs", () => {
     await finishJob(FIRST_DOI, "PDF saved");
     await stopDoiList();
     // stopRunningDoiList
-    expect(self.reportStatus).toHaveBeenCalledWith("Stopped the list after 1 of 2 DOIs");
+    expect(self.reportStatus).toHaveBeenCalledWith("Stopped after 1 of 2 DOIs");
     jest.advanceTimersByTime(LIST_PAUSE_MS);
     // continueDoiList / startNextListDoiAfterPause / startCurrentListDoi, prevented by stopRunningDoiList
     expect(global.runningJobDoi).toBeNull();
@@ -973,8 +978,8 @@ describe("a list of DOIs", () => {
   test("is stopped by a single DOI started from the popup", async () => {
     await startDoiList([FIRST_DOI, SECOND_DOI]);
     await startJob(SECOND_DOI);
-    // startSingleJob / stopDoiList / stopRunningDoiList
-    expect(self.reportStatus).toHaveBeenCalledWith("Stopped the list after 0 of 2 DOIs");
+    // startDoiList / stopDoiList / stopRunningDoiList
+    expect(self.reportStatus).toHaveBeenCalledWith("Stopped after 0 of 2 DOIs");
     expect(global.runningJobDoi).toBe(SECOND_DOI);
   });
 
@@ -982,15 +987,29 @@ describe("a list of DOIs", () => {
     await startDoiList([FIRST_DOI]);
     await startDoiList([SECOND_DOI]);
     // stopDoiList / stopRunningDoiList
-    expect(self.reportStatus).toHaveBeenCalledWith("Stopped the list after 0 of 1 DOIs");
+    expect(self.reportStatus).toHaveBeenCalledWith("Stopped after 0 of 1 DOI");
     expect(global.runningJobDoi).toBe(SECOND_DOI);
   });
 
-  test("leaves the tab of a single DOI open when it finishes", async () => {
+  test("processes a single DOI from the popup as a list of one, which closes its tab when it finishes", async () => {
     await startJob(FIRST_DOI);
+    await waitForPromises();
+    // startDoiList / startUniqueDois / describeDoiList
+    expect(self.reportStatus).toHaveBeenCalledWith("Processing 1 DOI");
     await finishJob(FIRST_DOI, "PDF saved");
     // continueDoiList / closeTab
-    expect(browser.tabs.remove).not.toHaveBeenCalled();
+    expect(browser.tabs.remove).toHaveBeenCalledWith(1);
+    // continueDoiList / startNextListDoiAfterPause
+    expect(self.reportStatus).toHaveBeenCalledWith("Finished processing 1 DOI");
+  });
+
+  test("can stop a single DOI from the popup", async () => {
+    await startJob(FIRST_DOI);
+    await stopDoiList();
+    // stopRunningDoiList
+    expect(self.reportStatus).toHaveBeenCalledWith("Stopped after 0 of 1 DOI");
+    // stopRunningDoiList / finishJob
+    expect(self.reportStatus).toHaveBeenCalledWith("DOI finished: stopped");
   });
 
   test("does nothing when stopped while no list is running", async () => {

@@ -1,7 +1,7 @@
 const { STATUS_SUCCESS, STATUS_NOT_FOUND } = require("../src/progress-table");
 const {
   STATUS_VIEW_PAGE, PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID, COUNT_ID_SUFFIX, NEW_ENTRIES_ID_SUFFIX, SCROLLED_CLASS,
-  SCROLL_BOTTOM_TOLERANCE_PX, CSV_BUTTON_ID,
+  SCROLL_BOTTOM_TOLERANCE_PX, CSV_BUTTON_ID, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID, STOP_DOI_LIST_BUTTON_ID,
 } = require("../src/status-view");
 
 const DOI = "10.1000/example";
@@ -33,7 +33,8 @@ function createPaneHtml(scrollAreaId) {
 }
 
 function setUpStatusPage() {
-  document.body.innerHTML = `<button id="${CSV_BUTTON_ID}"></button>` +
+  document.body.innerHTML = `<button id="${CSV_BUTTON_ID}"></button><button id="${DOI_LIST_BUTTON_ID}"></button>` +
+    `<button id="${STOP_DOI_LIST_BUTTON_ID}"></button><input type="file" id="${DOI_LIST_FILE_INPUT_ID}" hidden>` +
     createPaneHtml(PROGRESS_ELEMENT_ID) + createPaneHtml(LOG_ELEMENT_ID);
 }
 
@@ -416,6 +417,78 @@ describe("saving the progress table as CSV", () => {
     await waitForCsvRequest();
     // requestProgressCsvSave / appendLogLine
     expect(findLogArea().textContent).toBe("Could not save the progress table as CSV.");
+  });
+});
+
+describe("processing a DOI list", () => {
+  function findFileInput() {
+    return document.getElementById(DOI_LIST_FILE_INPUT_ID);
+  }
+
+  // jsdom cannot choose a file in a file input, so the chosen file is set by hand
+  function chooseFile(fileText) {
+    const chosenFile = { text: () => Promise.resolve(fileText) };
+    Object.defineProperty(findFileInput(), "files", { value: [chosenFile], configurable: true });
+    findFileInput().dispatchEvent(new Event("change"));
+  }
+
+  function waitForListRequest() {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  beforeEach(async () => {
+    setUpStatusPage();
+    await statusView.initStatusView();
+    browser.runtime.sendMessage.mockClear();
+  });
+
+  test("opens the file dialog of the hidden file input", () => {
+    const fileInputClick = jest.spyOn(findFileInput(), "click").mockImplementation(() => {});
+    document.getElementById(DOI_LIST_BUTTON_ID).click();
+    // watchDoiListButtons
+    expect(fileInputClick).toHaveBeenCalledTimes(1);
+  });
+
+  test("sends the DOIs of the chosen file, without empty lines, comments and surrounding spaces", async () => {
+    chooseFile("  10.1613/jair.49 \n\n# from the workshop\r\n10.1016/j.artint.2021.103535\r\n   \n");
+    await waitForListRequest();
+    // watchDoiListButtons / startChosenDoiList / requestDoiListStart
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith(
+      { type: "start-doi-list", dois: ["10.1613/jair.49", "10.1016/j.artint.2021.103535"] });
+  });
+
+  test("empties the file input, so the same file can be chosen again", async () => {
+    const valueSetter = jest.fn();
+    Object.defineProperty(findFileInput(), "value", { set: valueSetter, configurable: true });
+    chooseFile("10.1613/jair.49");
+    await waitForListRequest();
+    // watchDoiListButtons / startChosenDoiList
+    expect(valueSetter).toHaveBeenCalledWith("");
+  });
+
+  test("reports in the log when the list cannot be started", async () => {
+    // watchDoiListButtons / startChosenDoiList / requestDoiListStart
+    browser.runtime.sendMessage.mockRejectedValue(new Error("no receiver"));
+    chooseFile("10.1613/jair.49");
+    await waitForListRequest();
+    // watchDoiListButtons / startChosenDoiList / requestDoiListStart / appendLogLine
+    expect(findLogArea().textContent).toBe("Could not start the DOI list.");
+  });
+
+  test("asks the background to stop the list", async () => {
+    document.getElementById(STOP_DOI_LIST_BUTTON_ID).click();
+    await waitForListRequest();
+    // watchDoiListButtons / requestDoiListStop
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "stop-doi-list" });
+  });
+
+  test("reports in the log when the list cannot be stopped", async () => {
+    // watchDoiListButtons / requestDoiListStop
+    browser.runtime.sendMessage.mockRejectedValue(new Error("no receiver"));
+    document.getElementById(STOP_DOI_LIST_BUTTON_ID).click();
+    await waitForListRequest();
+    // watchDoiListButtons / requestDoiListStop / appendLogLine
+    expect(findLogArea().textContent).toBe("Could not stop the DOI list.");
   });
 });
 

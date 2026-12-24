@@ -16,6 +16,11 @@ const SAVE_PROGRESS_CSV_MESSAGE_TYPE = "save-progress-csv";
 const START_DOI_LIST_MESSAGE_TYPE = "start-doi-list";
 const STOP_DOI_LIST_MESSAGE_TYPE = "stop-doi-list";
 const CSV_BUTTON_ID = "progress-csv";
+const DOI_LIST_BUTTON_ID = "doi-list";
+const DOI_LIST_FILE_INPUT_ID = "doi-list-file";
+const STOP_DOI_LIST_BUTTON_ID = "stop-doi-list";
+const DOI_LIST_LINE_BREAK_PATTERN = /\r\n|\r|\n/;
+const DOI_LIST_COMMENT_START = "#";
 const PRIMARY_MOUSE_BUTTON = 0;
 const MIDDLE_MOUSE_BUTTON = 1;
 const EMPTY_TAB_URL = "about:blank";
@@ -183,6 +188,7 @@ function initStatusView() {
   }
   watchLinkClicks(findScrollArea(PROGRESS_ELEMENT_ID));
   document.getElementById(CSV_BUTTON_ID).addEventListener("click", requestProgressCsvSave);
+  watchDoiListButtons(document.getElementById(DOI_LIST_FILE_INPUT_ID));
   browser.runtime.onMessage.addListener(handleStatusViewMessage);
   return requestCurrentProgress();
 }
@@ -246,6 +252,39 @@ function requestProgressCsvSave() {
     .catch(() => appendLogLine("Could not save the progress table as CSV."));
 }
 
+// the popup closes when it opens a file dialog, so the status tab opens it, through a hidden file input
+function watchDoiListButtons(doiListFileInput) {
+  document.getElementById(DOI_LIST_BUTTON_ID).addEventListener("click", () => doiListFileInput.click());
+  doiListFileInput.addEventListener("change", () => startChosenDoiList(doiListFileInput));
+  document.getElementById(STOP_DOI_LIST_BUTTON_ID).addEventListener("click", requestDoiListStop);
+}
+
+// an emptied file input lets the same file be chosen again
+async function startChosenDoiList(doiListFileInput) {
+  const [doiListFile] = doiListFileInput.files;
+  const doiListText = await doiListFile.text();
+  doiListFileInput.value = "";
+  return requestDoiListStart(readDoiLines(doiListText));
+}
+
+// the background cleans the DOIs and skips the duplicates
+function readDoiLines(doiListText) {
+  return doiListText
+    .split(DOI_LIST_LINE_BREAK_PATTERN)
+    .map((doiLine) => doiLine.trim())
+    .filter((doiLine) => doiLine !== "" && !doiLine.startsWith(DOI_LIST_COMMENT_START));
+}
+
+function requestDoiListStart(listedDois) {
+  return browser.runtime.sendMessage({ type: START_DOI_LIST_MESSAGE_TYPE, dois: listedDois })
+    .catch(() => appendLogLine("Could not start the DOI list."));
+}
+
+function requestDoiListStop() {
+  return browser.runtime.sendMessage({ type: STOP_DOI_LIST_MESSAGE_TYPE })
+    .catch(() => appendLogLine("Could not stop the DOI list."));
+}
+
 // a reopened status tab shows the current table without waiting for the next update;
 // without an answer from the background, the table stays empty
 function requestCurrentProgress() {
@@ -265,7 +304,8 @@ if (typeof module !== "undefined") {
   module.exports = {
     STATUS_VIEW_PAGE, PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID, COUNT_ID_SUFFIX, NEW_ENTRIES_ID_SUFFIX, SCROLLED_CLASS,
     SCROLL_BOTTOM_TOLERANCE_PX, WATCH_MANUAL_TAB_MESSAGE_TYPE, EMPTY_TAB_URL, SAVE_PROGRESS_CSV_MESSAGE_TYPE,
-    CSV_BUTTON_ID, START_DOI_LIST_MESSAGE_TYPE, STOP_DOI_LIST_MESSAGE_TYPE,
+    CSV_BUTTON_ID, START_DOI_LIST_MESSAGE_TYPE, STOP_DOI_LIST_MESSAGE_TYPE, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID,
+    STOP_DOI_LIST_BUTTON_ID,
     openOrFocusStatusTab, handleStatusViewMessage, initStatusView,
   };
 }

@@ -7,7 +7,7 @@
 > their tabs (in sections 2, 3 and 4) no longer apply. PR #71 changed decision 2: a row
 > of PDFs found by hand is numbered after the DOI's last row, such as `2 (by hand)`,
 > instead of after the row whose link was clicked.
-> The current behaviour is described in [default/README.md](../default/README.md).
+> The current behaviour is described in [firefox/README.md](../firefox/README.md).
 
 When the extension cannot get a PDF by itself, the progress table often shows where to
 find it. For example, for DOI 10.1016/j.artint.2021.103535 the extension reaches
@@ -169,15 +169,15 @@ is closed. The README says so.
 
 ## 6. Files to change
 
-- `default/src/progress-table.js`: `data-doi` and `data-page-number` on each row; reading
+- `firefox/src/progress-table.js`: `data-doi` and `data-page-number` on each row; reading
   a row's stage cells.
-- `default/src/status-view.js`: the click and auxclick handler.
-- `default/background-listeners.js`: the `watch-manual-tab` message, `tabs.onCreated`,
+- `firefox/src/status-view.js`: the click and auxclick handler.
+- `firefox/background-listeners.js`: the `watch-manual-tab` message, `tabs.onCreated`,
   `tabs.onRemoved`, the second `onHeadersReceived` listener and `downloads.onCreated`.
-- `default/src/background.functions.js`: watching tabs, noticing PDFs and downloads, and
+- `firefox/src/background.functions.js`: watching tabs, noticing PDFs and downloads, and
   `recordFinishedDownload` checking manual downloads first.
 - Tests for each of these files.
-- `default/README.md`: a "Downloading by hand" paragraph in the status table section,
+- `firefox/README.md`: a "Downloading by hand" paragraph in the status table section,
   including the privacy note; `aidecl.yaml`: a short update.
 
 New code follows the names of the existing files: `manual` for the tabs and downloads

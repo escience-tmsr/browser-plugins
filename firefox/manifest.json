@@ -36,7 +36,7 @@
   ],
   "applications": {
     "gecko": {
-      "id": "default-extension@example.com"
+      "id": "tmsr-doi-downloader@escience-tmsr"
     }
   },
   "icons": { "40": "icons/article-48.png" }

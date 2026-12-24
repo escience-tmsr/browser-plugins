@@ -114,16 +114,16 @@ after its DOI is no longer watched or searched.
 
 ## 5. Files to change
 
-- `default/src/background.functions.js`: `finishJob` and its calls, the time limit, the
+- `firefox/src/background.functions.js`: `finishJob` and its calls, the time limit, the
   finished mark in the stored job, `startDoiList` and starting the next DOI, and focusing
   the status tab only at the start of a list.
-- `default/background-listeners.js`: the `start-doi-list` and `stop-doi-list` messages.
-- `default/src/content.functions.js`: ignore a finished job.
-- `default/status-view.html`, `default/src/status-view.js`: the "Process DOI list"
+- `firefox/background-listeners.js`: the `start-doi-list` and `stop-doi-list` messages.
+- `firefox/src/content.functions.js`: ignore a finished job.
+- `firefox/status-view.html`, `firefox/src/status-view.js`: the "Process DOI list"
   button with a file input, reading the file and sending the list, and the "Stop"
   button.
 - Tests for each of these files.
-- `default/README.md` and `aidecl.yaml`: short updates in each step's PR.
+- `firefox/README.md` and `aidecl.yaml`: short updates in each step's PR.
 
 ## 6. Suggested breakup into reviewable steps
 

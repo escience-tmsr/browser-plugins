@@ -1,5 +1,5 @@
 // calls to functions preceded by self involve functions defined in src/content.functions.js
-const INJECTION_LOG_TEXT = "[default-extension] content-script injected on";
+const INJECTION_LOG_TEXT = "[tmsr-doi-downloader] content-script injected on";
 const TAB_ID_REQUEST_MESSAGE_TYPE = "what-is-my-tabid";
 // the background stores the job only after the tab of the DOI page has been created
 const JOB_START_DELAY_MS = 500;

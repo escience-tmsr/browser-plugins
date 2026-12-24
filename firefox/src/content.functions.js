@@ -1,6 +1,6 @@
 // Search a publisher's page for the PDF link or button of a DOI job
 
-const LOG_PREFIX = "[default-extension]";
+const LOG_PREFIX = "[tmsr-doi-downloader]";
 const STATUS_MESSAGE_TYPE = "status";
 const RECORD_PROGRESS_MESSAGE_TYPE = "record-progress";
 const CAPTURE_LINK_MESSAGE_TYPE = "download_pdf_via_tab_capture";

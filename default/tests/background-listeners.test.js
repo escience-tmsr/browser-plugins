@@ -1,8 +1,12 @@
 const { STATUS_MESSAGE_TYPE } = require("../src/status-report");
-const { WATCH_MANUAL_TAB_MESSAGE_TYPE, SAVE_PROGRESS_CSV_MESSAGE_TYPE } = require("../src/status-view");
+const {
+  WATCH_MANUAL_TAB_MESSAGE_TYPE, SAVE_PROGRESS_CSV_MESSAGE_TYPE, START_DOI_LIST_MESSAGE_TYPE, STOP_DOI_LIST_MESSAGE_TYPE,
+} = require("../src/status-view");
 global.STATUS_MESSAGE_TYPE = STATUS_MESSAGE_TYPE;
 global.WATCH_MANUAL_TAB_MESSAGE_TYPE = WATCH_MANUAL_TAB_MESSAGE_TYPE;
 global.SAVE_PROGRESS_CSV_MESSAGE_TYPE = SAVE_PROGRESS_CSV_MESSAGE_TYPE;
+global.START_DOI_LIST_MESSAGE_TYPE = START_DOI_LIST_MESSAGE_TYPE;
+global.STOP_DOI_LIST_MESSAGE_TYPE = STOP_DOI_LIST_MESSAGE_TYPE;
 const backgroundListeners = require("../background-listeners");
 const {
   registerBackgroundListeners, handleResponseHeaders, handleMessage,
@@ -52,6 +56,8 @@ function mockBackgroundEnvironment() {
     renderProgressTableHtml: jest.fn().mockReturnValue("<table></table>"),
     reportStatus: jest.fn(),
     saveProgressCsv: jest.fn().mockResolvedValue(undefined),
+    startDoiList: jest.fn().mockResolvedValue(undefined),
+    stopDoiList: jest.fn().mockResolvedValue(undefined),
     startJob: jest.fn().mockResolvedValue(undefined),
     storeDetailsInSessionData: jest.fn(),
     watchManualTab: jest.fn().mockResolvedValue(undefined),
@@ -197,6 +203,18 @@ describe("handleMessage", () => {
     handleMessageFromTab({ type: ARM_CAPTURE_MESSAGE_TYPE, doi: JOB_DOI, tabId: MESSAGE_TAB_ID });
     // handleArmCaptureMessage
     expect(self.armCaptureOnly).toHaveBeenCalledWith(JOB_DOI, MESSAGE_TAB_ID);
+  });
+
+  test("starts a list of DOIs", () => {
+    handleMessageFromTab({ type: "start-doi-list", dois: [JOB_DOI, "10.1234/other"] });
+    // handleStartDoiListMessage
+    expect(self.startDoiList).toHaveBeenCalledWith([JOB_DOI, "10.1234/other"]);
+  });
+
+  test("stops a list of DOIs", () => {
+    handleMessageFromTab({ type: "stop-doi-list" });
+    // handleStopDoiListMessage
+    expect(self.stopDoiList).toHaveBeenCalledTimes(1);
   });
 
   test("saves the progress table as CSV", () => {

@@ -1,8 +1,9 @@
 const GET_PROGRESS_MESSAGE_TYPE = "get-progress";
 const RECORD_PROGRESS_MESSAGE_TYPE = "record-progress";
 const TAB_ID_REQUEST_MESSAGE_TYPE = "what-is-my-tabid";
-// STATUS_MESSAGE_TYPE defined in src/status-report.js, and WATCH_MANUAL_TAB_MESSAGE_TYPE and
-// SAVE_PROGRESS_CSV_MESSAGE_TYPE in src/status-view.js, all loaded via manifest.json
+// STATUS_MESSAGE_TYPE defined in src/status-report.js, and WATCH_MANUAL_TAB_MESSAGE_TYPE,
+// SAVE_PROGRESS_CSV_MESSAGE_TYPE, START_DOI_LIST_MESSAGE_TYPE and STOP_DOI_LIST_MESSAGE_TYPE in src/status-view.js,
+// all loaded via manifest.json
 const UNREPORTED_MESSAGE_TYPES = new Set([
   STATUS_MESSAGE_TYPE, GET_PROGRESS_MESSAGE_TYPE, RECORD_PROGRESS_MESSAGE_TYPE, TAB_ID_REQUEST_MESSAGE_TYPE,
 ]);
@@ -19,6 +20,8 @@ const MESSAGE_HANDLERS = new Map([
   [CAPTURE_LINK_MESSAGE_TYPE, handleCaptureLinkMessage],
   [WATCH_MANUAL_TAB_MESSAGE_TYPE, handleWatchManualTabMessage],
   [SAVE_PROGRESS_CSV_MESSAGE_TYPE, handleSaveProgressCsvMessage],
+  [START_DOI_LIST_MESSAGE_TYPE, handleStartDoiListMessage],
+  [STOP_DOI_LIST_MESSAGE_TYPE, handleStopDoiListMessage],
 ]);
 
 const PAGE_REQUESTS_FILTER = { urls: ["<all_urls>"], types: ["main_frame"] };
@@ -33,6 +36,8 @@ let jobPageCounter = 0;
 let pageLoadTimeoutId = null;
 let runningJobDoi = null;
 let jobTimeLimitId = null;
+let runningDoiList = null;
+let listPauseTimeoutId = null;
 
 // main entry point, called from penultimate line
 function registerBackgroundListeners() {
@@ -130,6 +135,14 @@ function handleCaptureLinkMessage(message, sender) {
     reportRejectedCaptureLink(tabId, message.pdfUrl);
     return self.finishJob(message.doi, "link not followed");
   }
+}
+
+function handleStartDoiListMessage(message) {
+  return self.startDoiList(message.dois);
+}
+
+function handleStopDoiListMessage() {
+  return self.stopDoiList();
 }
 
 function handleSaveProgressCsvMessage() {

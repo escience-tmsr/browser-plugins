@@ -3,7 +3,7 @@ global.EMPTY_TAB_URL = EMPTY_TAB_URL;
 const {
   CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON, OBJECT_URL_LIFETIME_MS, SESSION_FOLDER_NAME,
   createSessionFolderName, saveProgressCsv, changeAttachmentToInline, isPageResponse, finishJob, stopJobTimeLimit,
-  JOB_TIME_LIMIT_MS,
+  JOB_TIME_LIMIT_MS, LIST_PAUSE_MS, startDoiList, stopDoiList,
   armCapture, armCaptureAndNavigate, armCaptureOnly, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
   recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
@@ -54,6 +54,8 @@ function resetBackgroundState() {
   global.pageLoadTimeoutId = null;
   global.runningJobDoi = null;
   global.jobTimeLimitId = null;
+  global.runningDoiList = null;
+  global.listPauseTimeoutId = null;
 }
 
 function createManualTab(pdfResponses = []) {
@@ -858,6 +860,142 @@ describe("the ends of a job", () => {
     await checkPageRequest({ ...BLOCKED_REQUEST, originUrl: "https://linkinghub.example/retrieve/1" });
     // checkJobPageRequest / blockPageRequest / recordPageRequestBlock / finishJob
     expect(global.runningJobDoi).toBe(DOI);
+  });
+});
+
+describe("a list of DOIs", () => {
+  const FIRST_DOI = "10.1234/first";
+  const SECOND_DOI = "10.1234/second";
+  let nextTabId;
+
+  // the tab of each DOI gets an id of its own
+  function mockTabs() {
+    nextTabId = 1;
+    global.browser.tabs = {
+      create: jest.fn(() => Promise.resolve({ id: nextTabId++ })),
+      update: jest.fn().mockResolvedValue({}),
+      remove: jest.fn().mockResolvedValue(undefined),
+    };
+  }
+
+  async function waitForPromises() {
+    for (let promiseRound = 0; promiseRound < 10; promiseRound++) {
+      await Promise.resolve();
+    }
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockTabs();
+    // startJobForDoi / openDoiPageInBackgroundTab / startJobInTab / storeJobForTab and finishJob / markJobFinished
+    mockStorage({});
+  });
+
+  test("starts with its first DOI, skipping invalid lines and duplicates", async () => {
+    await startDoiList([FIRST_DOI, "???", `doi:${FIRST_DOI}`, SECOND_DOI]);
+    // startUniqueDois
+    expect(self.reportStatus).toHaveBeenCalledWith("Processing a list of 2 DOIs (skipped: 1 invalid, 1 duplicates)");
+    // startUniqueDois / startCurrentListDoi
+    expect(self.reportStatus).toHaveBeenCalledWith(`DOI 1 of 2: ${FIRST_DOI}`);
+    expect(global.runningJobDoi).toBe(FIRST_DOI);
+  });
+
+  test("brings the status tab to the front once, not for each DOI", async () => {
+    await startDoiList([FIRST_DOI, SECOND_DOI]);
+    await finishJob(FIRST_DOI, "PDF saved");
+    jest.advanceTimersByTime(LIST_PAUSE_MS);
+    await waitForPromises();
+    // startUniqueDois / showStatusTable
+    expect(self.openOrFocusStatusTab).toHaveBeenCalledTimes(1);
+  });
+
+  test("closes the tab of a finished DOI and starts the next DOI after a pause", async () => {
+    await startDoiList([FIRST_DOI, SECOND_DOI]);
+    await waitForPromises();
+    await finishJob(FIRST_DOI, "PDF saved");
+    // continueDoiList / closeTab
+    expect(browser.tabs.remove).toHaveBeenCalledWith(1);
+    jest.advanceTimersByTime(LIST_PAUSE_MS - 1);
+    // continueDoiList / startNextListDoiAfterPause / startCurrentListDoi
+    expect(global.runningJobDoi).toBeNull();
+    jest.advanceTimersByTime(1);
+    expect(self.reportStatus).toHaveBeenCalledWith(`DOI 2 of 2: ${SECOND_DOI}`);
+    expect(global.runningJobDoi).toBe(SECOND_DOI);
+  });
+
+  test("goes on when the tab of a finished DOI was closed already", async () => {
+    browser.tabs.remove.mockRejectedValue(new Error("Invalid tab ID: 1"));
+    await startDoiList([FIRST_DOI, SECOND_DOI]);
+    await waitForPromises();
+    await finishJob(FIRST_DOI, "PDF saved");
+    jest.advanceTimersByTime(LIST_PAUSE_MS);
+    // continueDoiList / startNextListDoiAfterPause / startCurrentListDoi
+    expect(global.runningJobDoi).toBe(SECOND_DOI);
+  });
+
+  test("reports the end of the list after its last DOI", async () => {
+    await startDoiList([FIRST_DOI]);
+    await finishJob(FIRST_DOI, "PDF saved");
+    // continueDoiList / startNextListDoiAfterPause
+    expect(self.reportStatus).toHaveBeenCalledWith("Finished the list of 1 DOIs");
+    expect(global.runningDoiList).toBeNull();
+  });
+
+  test("starts nothing for a list without valid DOIs", async () => {
+    await startDoiList(["???", ""]);
+    expect(self.reportStatus).toHaveBeenCalledWith("The list contains no valid DOIs", true);
+    // startUniqueDois / startCurrentListDoi / startJobForDoi / openDoiPageInBackgroundTab
+    expect(browser.tabs.create).not.toHaveBeenCalled();
+  });
+
+  test("can be stopped while a DOI is processed, which finishes that DOI", async () => {
+    await startDoiList([FIRST_DOI, SECOND_DOI]);
+    await stopDoiList();
+    // stopRunningDoiList
+    expect(self.reportStatus).toHaveBeenCalledWith("Stopped the list after 0 of 2 DOIs");
+    // stopRunningDoiList / finishJob
+    expect(self.reportStatus).toHaveBeenCalledWith("DOI finished: list stopped");
+    jest.advanceTimersByTime(LIST_PAUSE_MS);
+    expect(self.reportStatus).not.toHaveBeenCalledWith(`DOI 2 of 2: ${SECOND_DOI}`);
+  });
+
+  test("can be stopped during the pause between two DOIs", async () => {
+    await startDoiList([FIRST_DOI, SECOND_DOI]);
+    await finishJob(FIRST_DOI, "PDF saved");
+    await stopDoiList();
+    // stopRunningDoiList
+    expect(self.reportStatus).toHaveBeenCalledWith("Stopped the list after 1 of 2 DOIs");
+    jest.advanceTimersByTime(LIST_PAUSE_MS);
+    // continueDoiList / startNextListDoiAfterPause / startCurrentListDoi, prevented by stopRunningDoiList
+    expect(global.runningJobDoi).toBeNull();
+  });
+
+  test("is stopped by a single DOI started from the popup", async () => {
+    await startDoiList([FIRST_DOI, SECOND_DOI]);
+    await startJob(SECOND_DOI);
+    // startSingleJob / stopDoiList / stopRunningDoiList
+    expect(self.reportStatus).toHaveBeenCalledWith("Stopped the list after 0 of 2 DOIs");
+    expect(global.runningJobDoi).toBe(SECOND_DOI);
+  });
+
+  test("is stopped by a new list", async () => {
+    await startDoiList([FIRST_DOI]);
+    await startDoiList([SECOND_DOI]);
+    // stopDoiList / stopRunningDoiList
+    expect(self.reportStatus).toHaveBeenCalledWith("Stopped the list after 0 of 1 DOIs");
+    expect(global.runningJobDoi).toBe(SECOND_DOI);
+  });
+
+  test("leaves the tab of a single DOI open when it finishes", async () => {
+    await startJob(FIRST_DOI);
+    await finishJob(FIRST_DOI, "PDF saved");
+    // continueDoiList / closeTab
+    expect(browser.tabs.remove).not.toHaveBeenCalled();
+  });
+
+  test("does nothing when stopped while no list is running", async () => {
+    await stopDoiList();
+    expect(self.reportStatus).not.toHaveBeenCalled();
   });
 });
 

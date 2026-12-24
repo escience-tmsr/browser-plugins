@@ -96,15 +96,17 @@ after its DOI is no longer watched or searched.
 
 ## 4. The list
 
-- The background keeps the list in `browser.storage.local`, like the job, as the DOIs
-  and the index of the current one. The background script stays loaded (PR #61), but the
-  stored list also shows what is left after the extension is reloaded.
+- The background keeps the list in its memory, as the DOIs and the index of the current
+  one, like the running DOI and its time limit. The background script stays loaded
+  (PR #61), and a reloaded extension cannot go on with a list anyway, since its tabs
+  and timers are gone.
 - `startDoiList(dois)` removes the duplicates, stores the list, brings the status tab to
   the front and starts the first DOI. For a DOI of the list, `finishJob` closes the DOI's
   tab and starts the next DOI after a pause of 5 seconds (decision 6), or reports the end
   of the list.
-- `stopDoiList()`, for the "Stop list" button, removes the stored list, so no next DOI
-  starts; the DOI that is being processed is finished with the outcome `list stopped`.
+- `stopDoiList()`, for the "Stop list" button, removes the list, so no next DOI starts;
+  the DOI that is being processed is finished with the outcome `list stopped`, and its
+  tab stays open, so the user can see where the list stopped.
 - `startJob` keeps its role for single DOIs. Starting a single DOI from the popup while a
   list is running stops the list, as starting a DOI stops a running one today; the log
   says so.

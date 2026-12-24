@@ -9,6 +9,8 @@ const ATTACHMENT_DISPOSITION_PATTERN = /^\s*attachment/i;
 const JOB_TIME_LIMIT_MS = 2 * 60 * 1000;
 const TIME_LIMIT_REASON = "time limit reached";
 const FINISHED_JOB_TAB_ID_KEY = "finishedJobTabId";
+// gentler on publishers when several DOIs of a list come from the same website
+const LIST_PAUSE_MS = 5000;
 const DOI_RESOLVER_URL = "https://doi.org/";
 const MAX_DOI_LENGTH = 100;
 const SEARCH_PHRASES = ["PDF", "download"];
@@ -34,8 +36,8 @@ const DUPLICATE_FILE_NAME_SUFFIX_PATTERN = / ?\(\d+\)(?=(\.[^.]*)?$)/;
 // the background script starts with the extension, so this is the folder of the session's downloads
 const SESSION_FOLDER_NAME = createSessionFolderName(new Date());
 
-// global variables captureSession, jobPageCounter, pageLoadTimeoutId, runningJobDoi and jobTimeLimitId are declared
-// in background-listeners.js
+// global variables captureSession, jobPageCounter, pageLoadTimeoutId, runningJobDoi, jobTimeLimitId, runningDoiList
+// and listPauseTimeoutId are declared in background-listeners.js
 // EMPTY_TAB_URL is defined in src/status-view.js, loaded via manifest.json
 // browser, clearTimeout, setTimeout, Blob and URL are provided by the environment
 // calls to functions preceded by self involve functions defined in other files
@@ -45,10 +47,17 @@ function startJob(doi) {
   self.reportStatus("Entering startJob");
   const normalizedDoi = sanitizeDoi(doi);
   if (normalizedDoi) {
-    return startJobForDoi(normalizedDoi);
+    return startSingleJob(normalizedDoi);
   } else {
     return rejectInvalidDoi(doi);
   }
+}
+
+// a single DOI stops a running list, as it stops a running DOI
+async function startSingleJob(normalizedDoi) {
+  await stopDoiList();
+  showStatusTable();
+  return startJobForDoi(normalizedDoi);
 }
 
 function sanitizeDoi(doi) {
@@ -67,7 +76,6 @@ function startJobForDoi(normalizedDoi) {
   runningJobDoi = normalizedDoi;
   startJobTimeLimit(normalizedDoi);
   startPageLoadWatch(normalizedDoi, doiUrl);
-  showStatusTable();
   return openDoiPageInBackgroundTab(normalizedDoi, doiUrl);
 }
 
@@ -116,7 +124,7 @@ function finishJob(doi, outcome) {
     runningJobDoi = null;
     stopJobTimeLimit();
     self.reportStatus(`DOI finished: ${outcome}`);
-    return markJobFinished();
+    return markJobFinished().then(continueDoiList);
   } else {
     return Promise.resolve();
   }
@@ -125,7 +133,75 @@ function finishJob(doi, outcome) {
 // the robots.txt check and the content script leave the tab of a finished job alone
 async function markJobFinished() {
   const storedValues = await browser.storage.local.get("job");
-  await browser.storage.local.set({ [FINISHED_JOB_TAB_ID_KEY]: storedValues.job?.tabId ?? null });
+  const finishedJobTabId = storedValues.job?.tabId ?? null;
+  await browser.storage.local.set({ [FINISHED_JOB_TAB_ID_KEY]: finishedJobTabId });
+  return finishedJobTabId;
+}
+
+// a list of 100 DOIs would otherwise leave 100 tabs; the table keeps the links to their pages
+async function continueDoiList(finishedJobTabId) {
+  if (runningDoiList !== null) {
+    await closeTab(finishedJobTabId);
+    startNextListDoiAfterPause();
+  }
+}
+
+// the user may have closed the tab already
+function closeTab(tabId) {
+  return browser.tabs.remove(tabId).catch(() => {});
+}
+
+function startNextListDoiAfterPause() {
+  runningDoiList.currentIndex++;
+  if (runningDoiList.currentIndex < runningDoiList.dois.length) {
+    listPauseTimeoutId = setTimeout(startCurrentListDoi, LIST_PAUSE_MS);
+  } else {
+    self.reportStatus(`Finished the list of ${runningDoiList.dois.length} DOIs`);
+    runningDoiList = null;
+  }
+}
+
+function startCurrentListDoi() {
+  const currentDoi = runningDoiList.dois[runningDoiList.currentIndex];
+  self.reportStatus(`DOI ${runningDoiList.currentIndex + 1} of ${runningDoiList.dois.length}: ${currentDoi}`);
+  return startJobForDoi(currentDoi);
+}
+
+// startDoiList is an entry point function
+async function startDoiList(listedDois) {
+  await stopDoiList();
+  const validDois = listedDois.map(sanitizeDoi).filter((normalizedDoi) => normalizedDoi !== "");
+  const uniqueDois = [...new Set(validDois)];
+  if (uniqueDois.length > 0) {
+    return startUniqueDois(uniqueDois, listedDois.length - validDois.length, validDois.length - uniqueDois.length);
+  } else {
+    self.reportStatus("The list contains no valid DOIs", true);
+  }
+}
+
+// the status tab comes to the front for the list, not for each of its DOIs
+function startUniqueDois(uniqueDois, invalidDoiCount, duplicateCount) {
+  const skippedText = `skipped: ${invalidDoiCount} invalid, ${duplicateCount} duplicates`;
+  self.reportStatus(`Processing a list of ${uniqueDois.length} DOIs (${skippedText})`);
+  runningDoiList = { dois: uniqueDois, currentIndex: 0 };
+  showStatusTable();
+  return startCurrentListDoi();
+}
+
+// stopDoiList is an entry point function
+function stopDoiList() {
+  if (runningDoiList !== null) {
+    return stopRunningDoiList();
+  } else {
+    return Promise.resolve();
+  }
+}
+
+function stopRunningDoiList() {
+  clearTimeout(listPauseTimeoutId);
+  self.reportStatus(`Stopped the list after ${runningDoiList.currentIndex} of ${runningDoiList.dois.length} DOIs`);
+  runningDoiList = null;
+  return finishJob(runningJobDoi, "list stopped");
 }
 
 // a DOI page that fails to load runs no content script, so only this timeout can report it
@@ -866,13 +942,14 @@ const exportedBackgroundFunctions = {
   sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
   assignManualDownload, forgetManualTab, forgetManualTabsAndDownloads, noticeManualTabResponse, watchManualTab,
   watchTabOpenedFromManualTab, saveProgressCsv, changeAttachmentToInline, isPageResponse, finishJob, stopJobTimeLimit,
+  startDoiList, stopDoiList,
 };
 
 /* istanbul ignore next */
 if (typeof module !== "undefined") {
   module.exports = {
     CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON, OBJECT_URL_LIFETIME_MS, SESSION_FOLDER_NAME,
-    JOB_TIME_LIMIT_MS,
+    JOB_TIME_LIMIT_MS, LIST_PAUSE_MS,
     createSessionFolderName, ...exportedBackgroundFunctions,
   };
 }

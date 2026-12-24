@@ -138,5 +138,6 @@ declaration:
     table, the layout of the status tab, the papers' metadata, the green
     DOI cells and the fixes from the tests of release 4.1. 2026-12-15
     updates: the fixes from the tests of release 4.2. 2026-12-24
-    updates: the directory default renamed to firefox, and the renamed and
-    merged columns of the progress table.
+    updates: the directory default renamed to firefox, the renamed and
+    merged columns of the progress table, and the rewritten README of the
+    extension.

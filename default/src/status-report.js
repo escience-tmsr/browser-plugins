@@ -7,6 +7,7 @@ const BADGE_TEXT = "•";
 const ERROR_COLOR = "red";
 const NORMAL_COLOR = "green";
 
+// reportStatus is an entry point function
 function reportStatus(statusText, isError = false) {
   showStatusOnBadge(BADGE_TEXT, isError);
   writeStatusToConsole(statusText, isError);
@@ -14,10 +15,8 @@ function reportStatus(statusText, isError = false) {
 }
 
 function showStatusOnBadge(badgeText, isError) {
-  try {
-    browser.browserAction.setBadgeText({ text: badgeText });
-    browser.browserAction.setBadgeBackgroundColor({ color: chooseColor(isError) });
-  } catch (_) {}
+  browser.browserAction.setBadgeText({ text: badgeText });
+  browser.browserAction.setBadgeBackgroundColor({ color: chooseColor(isError) });
 }
 
 function chooseColor(isError) {
@@ -25,16 +24,17 @@ function chooseColor(isError) {
 }
 
 function writeStatusToConsole(statusText, isError) {
-  const logToConsole = chooseConsoleType(isError);
+  const logToConsole = chooseConsoleMethod(isError);
   logToConsole(`${LOG_PREFIX} ${statusText}`);
 }
 
-function chooseConsoleType(isError) {
+function chooseConsoleMethod(isError) {
   return isError ? console.error : console.log;
 }
 
+// the status tab may be closed, so a missing receiver is ignored
 function sendStatusToExtensionPages(statusText, isError) {
-  return browser.runtime.sendMessage({ type: STATUS_MESSAGE_TYPE, text: statusText, isError: isError }).catch(() => {});
+  return browser.runtime.sendMessage({ type: STATUS_MESSAGE_TYPE, text: statusText, isError }).catch(() => {});
 }
 
 /* exports for testing */

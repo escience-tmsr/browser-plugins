@@ -64,7 +64,7 @@ The log shows the start of the list, such as `Processing 12 DOIs (skipped: 1 inv
 
 ### Downloading by hand
 
-When the extension cannot get a PDF by itself, for example because robots.txt disallows a page, the PDF can often be found by hand from the address in the table. A link clicked in the progress table opens in a tab that the extension watches, together with the tabs opened from it. When a PDF shows up there, the extension saves a copy of it in the session folder, as `<DOI>-by-hand.pdf`, and the table gets a new row for it, numbered after the row of the clicked link, such as `1 (by hand)`:
+When the extension cannot get a PDF by itself, for example because robots.txt disallows a page, the PDF can often be found by hand from the address in the table. A link clicked in the progress table opens in a tab that the extension watches, together with the tabs opened from it. When a PDF shows up there, the extension saves a copy of it in the session folder, as `<DOI>-by-hand.pdf`, and the table gets a new row for it, numbered after the DOI's last row, such as `2 (by hand)` for a DOI with one row; further PDFs found from links in the same row of the table go into the same row:
 
 * *publisher page*: a copy of the clicked row's publisher page when that page was reached, and otherwise `SUCCESS (opened by hand)` with the clicked URL;
 * *pdf capture*: `SUCCESS (viewed by hand)` with the PDF's URL, when the PDF is shown in the tab;

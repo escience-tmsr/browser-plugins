@@ -4,7 +4,9 @@
 > Since then the extension saves a copy of each PDF that shows up in a watched tab, in
 > the session folder, and no longer recognises the user's own saves: the parts about
 > the status `viewed, not downloaded yet` and about matching the user's downloads to
-> their tabs (in sections 2, 3 and 4) no longer apply.
+> their tabs (in sections 2, 3 and 4) no longer apply. PR #71 changed decision 2: a row
+> of PDFs found by hand is numbered after the DOI's last row, such as `2 (by hand)`,
+> instead of after the row whose link was clicked.
 > The current behaviour is described in [default/README.md](../default/README.md).
 
 When the extension cannot get a PDF by itself, the progress table often shows where to

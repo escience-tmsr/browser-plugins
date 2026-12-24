@@ -37,7 +37,7 @@ const MANUAL_PDF_FILE_NAME_END = "-by-hand.pdf";
 const SESSION_FOLDER_NAME = createSessionFolderName(new Date());
 
 // global variables captureSession, jobPageCounter, pageLoadTimeoutId, runningJobDoi, jobTimeLimitId, runningDoiList,
-// listPauseTimeoutId, manualPdfCopies and chosenDownloadFolder are declared in background-listeners.js
+// listPauseTimeoutId, manualPdfCopies, manualPageLabels and chosenDownloadFolder are declared in background-listeners.js
 // EMPTY_TAB_URL is defined in src/status-view.js, loaded via manifest.json
 // browser, clearTimeout, setTimeout, Blob and URL are provided by the environment
 // calls to functions preceded by self involve functions defined in other files
@@ -741,17 +741,34 @@ function readManualTabs() {
 }
 
 function createManualTab(doi, pageNumber, clickedUrl) {
-  const manualPageLabel = createManualPageLabel(pageNumber);
+  const manualPageLabel = chooseManualPageLabel(doi, pageNumber);
   return { doi, clickedPageNumber: pageNumber, manualPageLabel, clickedUrl };
 }
 
 // a link in a row of a PDF found by hand continues in that row
-function createManualPageLabel(pageNumber) {
+function chooseManualPageLabel(doi, pageNumber) {
   if (String(pageNumber).endsWith(MANUAL_PAGE_LABEL_SUFFIX)) {
     return pageNumber;
   } else {
-    return pageNumber + MANUAL_PAGE_LABEL_SUFFIX;
+    return findOrCreateManualPageLabel(doi, pageNumber);
   }
+}
+
+// the links of one row lead to one row of PDFs found by hand, numbered after the DOI's last row
+function findOrCreateManualPageLabel(doi, pageNumber) {
+  const clickedRowKey = `${doi}#${pageNumber}`;
+  const knownPageLabel = manualPageLabels.get(clickedRowKey);
+  if (knownPageLabel !== undefined) {
+    return knownPageLabel;
+  } else {
+    return createNextManualPageLabel(doi, clickedRowKey);
+  }
+}
+
+function createNextManualPageLabel(doi, clickedRowKey) {
+  const nextPageLabel = `${self.findLastPageNumber(doi) + 1}${MANUAL_PAGE_LABEL_SUFFIX}`;
+  manualPageLabels.set(clickedRowKey, nextPageLabel);
+  return nextPageLabel;
 }
 
 function storeManualTabs(manualTabs) {

@@ -95,6 +95,20 @@ describe("recordStage", () => {
   });
 });
 
+describe("findLastPageNumber", () => {
+  test("is 0 for a doi without rows", () => {
+    expect(progressTable.findLastPageNumber(DOI)).toBe(0);
+  });
+
+  test("is the highest page number of the doi's rows, counting rows of PDFs found by hand", () => {
+    progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    progressTable.recordStage(DOI, "3 (by hand)", STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    progressTable.recordStage(DOI, SECOND_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    progressTable.recordStage("10.1/other", 7, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);
+    expect(progressTable.findLastPageNumber(DOI)).toBe(3);
+  });
+});
+
 describe("readStageCells", () => {
   test("returns the status and result of a row's stage", () => {
     progressTable.recordStage(DOI, FIRST_PAGE_NUMBER, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PAGE_URL);

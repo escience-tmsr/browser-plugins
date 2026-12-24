@@ -22,7 +22,7 @@
                 "src/robots-txt.js",
                 "src/background.functions.js",
                 "background-listeners.js"],
-    "persistent": false
+    "persistent": true
   },
   "content_scripts": [
     {

@@ -48,7 +48,7 @@ The table and the log each take up half of the status tab and scroll separately.
 
 The `Download CSV` button next to the Progress heading saves the table's DOIs as a CSV file, with one line per DOI and the full path of its saved PDF, also when the PDF was downloaded by hand. A DOI without a saved PDF gets an empty path, and a DOI with more than one saved PDF gets a line for each.
 
-The table is kept by the extension's background script, so closing and reopening the status tab shows the table again. It is emptied when the extension is reloaded, or when Firefox unloads the idle background script.
+The table is kept by the extension's background script, so closing and reopening the status tab shows the table again. It is emptied when the extension is reloaded.
 
 ### Downloading by hand
 

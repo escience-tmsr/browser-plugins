@@ -32,6 +32,7 @@ const COLUMN_NAMES = ["DOI", "page #", ...Object.values(STAGE_COLUMN_NAMES)];
 const STATUS_RESULT_SEPARATOR = ": ";
 const STATUS_WITH_EXPLANATION_PATTERN = /^([A-Z_]+): (.+)$/s;
 const STAGE_SUMMARY_CLASS = "stage-summary";
+const LINKABLE_ADDRESS_PATTERN = /^https?:\/\//i;
 
 const progressTableRows = new Map();
 
@@ -82,32 +83,28 @@ function renderCell(cellText) {
 }
 
 function renderStageCell(stageStatus, stageResult) {
-  const stageText = combineStatusAndResult(stageStatus, stageResult);
-  if (stageText) {
-    return renderFilledStageCell(stageText, stageStatus);
+  const statusText = putExplanationInBrackets(stageStatus) ?? "";
+  const resultText = stageResult ?? "";
+  if (statusText || resultText) {
+    return renderFilledStageCell(stageStatus, addSeparator(statusText, resultText), resultText);
   } else {
     return "<td></td>";
   }
-}
-
-function combineStatusAndResult(stageStatus, stageResult) {
-  const statusText = putExplanationInBrackets(stageStatus) ?? "";
-  const separator = chooseSeparator(statusText, stageResult);
-  return `${statusText}${separator}${stageResult ?? ""}`;
-}
-
-function chooseSeparator(statusText, stageResult) {
-  return statusText && stageResult ? STATUS_RESULT_SEPARATOR : "";
 }
 
 function putExplanationInBrackets(stageStatus) {
   return stageStatus?.replace(STATUS_WITH_EXPLANATION_PATTERN, "$1 ($2)");
 }
 
-function renderFilledStageCell(stageText, stageStatus) {
+function addSeparator(statusText, resultText) {
+  return statusText && resultText ? statusText + STATUS_RESULT_SEPARATOR : statusText;
+}
+
+function renderFilledStageCell(stageStatus, statusPart, resultText) {
   const classAttribute = renderClassAttribute(chooseStatusClass(stageStatus));
-  const escapedText = escapeHtml(stageText);
-  return `<td${classAttribute} title="${escapedText}"><div class="${STAGE_SUMMARY_CLASS}">${escapedText}</div></td>`;
+  const titleAttribute = ` title="${escapeHtml(statusPart + resultText)}"`;
+  const summaryHtml = escapeHtml(statusPart) + renderResult(resultText);
+  return `<td${classAttribute}${titleAttribute}><div class="${STAGE_SUMMARY_CLASS}">${summaryHtml}</div></td>`;
 }
 
 function chooseStatusClass(stageStatus) {
@@ -117,6 +114,21 @@ function chooseStatusClass(stageStatus) {
 
 function renderClassAttribute(cssClass) {
   return cssClass ? ` class="${cssClass}"` : "";
+}
+
+// only web addresses become links, so no other kind of address, such as javascript:, can run
+function renderResult(resultText) {
+  if (LINKABLE_ADDRESS_PATTERN.test(resultText)) {
+    return renderLink(resultText);
+  } else {
+    return escapeHtml(resultText);
+  }
+}
+
+// a new tab keeps the status tab in place, and noopener keeps the opened page out of the status tab
+function renderLink(webAddress) {
+  const escapedAddress = escapeHtml(webAddress);
+  return `<a href="${escapedAddress}" target="_blank" rel="noopener noreferrer">${escapedAddress}</a>`;
 }
 
 function escapeHtml(value) {

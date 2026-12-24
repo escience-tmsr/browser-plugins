@@ -20,7 +20,11 @@ const FINISHED_DOWNLOAD_STATES = new Set([COMPLETE_DOWNLOAD_STATE, "interrupted"
 const ACCESS_DENIED_STATUS_CODES = new Set([401, 403]);
 const WEB_ADDRESS_PATTERN = /^https?:/;
 const MANUAL_TABS_STORAGE_KEY = "manualTabs";
+const MANUAL_DOWNLOADS_STORAGE_KEY = "manualDownloads";
 const MANUAL_PAGE_LABEL_SUFFIX = " (by hand)";
+const PDF_VIEWER_DOWNLOAD_URL_START = "blob:resource://pdf.js/";
+const CONTENT_DISPOSITION_FILE_NAME_PATTERN = /filename="?([^";]+)"?/i;
+const DUPLICATE_FILE_NAME_SUFFIX_PATTERN = / ?\(\d+\)(?=(\.[^.]*)?$)/;
 
 // global variables captureSession, downloadLog, jobPageCounter and pageLoadTimeoutId are declared in background-listeners.js
 // EMPTY_TAB_URL is defined in src/status-view.js, loaded via manifest.json
@@ -279,9 +283,13 @@ function storeDetailsInSessionData(activeSession, responseDetails) {
 }
 
 function readHeaderValue(responseDetails, headerName) {
+  return readOriginalHeaderValue(responseDetails, headerName).toLowerCase();
+}
+
+function readOriginalHeaderValue(responseDetails, headerName) {
   const responseHeaders = responseDetails.responseHeaders || [];
   const matchingHeader = responseHeaders.find((responseHeader) => responseHeader.name.toLowerCase() === headerName);
-  return (matchingHeader?.value || "").toLowerCase();
+  return matchingHeader?.value || "";
 }
 
 // isPdfResponse is an entry point function
@@ -366,11 +374,68 @@ function isFinishedDownload(downloadDelta) {
   return FINISHED_DOWNLOAD_STATES.has(downloadDelta.state?.current);
 }
 
-function recordFinishedDownload(downloadDelta, downloadItem) {
-  if (downloadItem && captureSession !== null && isCaptureDownload(captureSession, downloadItem)) {
+// isCaptureDownload accepts any PDF while a capture is armed, so downloads by hand are checked first
+async function recordFinishedDownload(downloadDelta, downloadItem) {
+  const manualDownload = await takeManualDownload(downloadDelta.id);
+  if (manualDownload !== undefined && downloadItem) {
+    recordManualDownloadOutcome(manualDownload, downloadDelta, downloadItem);
+  } else if (downloadItem && captureSession !== null && isCaptureDownload(captureSession, downloadItem)) {
     recordDownloadOutcome(captureSession, downloadDelta, downloadItem);
     endCaptureSession();
   }
+}
+
+async function takeManualDownload(downloadId) {
+  const manualDownloads = await readManualDownloads();
+  const manualDownload = manualDownloads[downloadId];
+  if (manualDownload !== undefined) {
+    delete manualDownloads[downloadId];
+    await storeManualDownloads(manualDownloads);
+  }
+  return manualDownload;
+}
+
+function readManualDownloads() {
+  return browser.storage.local.get(MANUAL_DOWNLOADS_STORAGE_KEY)
+    .then((storedValues) => storedValues[MANUAL_DOWNLOADS_STORAGE_KEY] ?? {});
+}
+
+function storeManualDownloads(manualDownloads) {
+  return browser.storage.local.set({ [MANUAL_DOWNLOADS_STORAGE_KEY]: manualDownloads });
+}
+
+function recordManualDownloadOutcome(manualDownload, downloadDelta, downloadItem) {
+  const manualRow = { doi: manualDownload.doi, pageNumber: manualDownload.manualPageLabel };
+  startManualRow(manualDownload);
+  if (downloadDelta.state.current === COMPLETE_DOWNLOAD_STATE) {
+    recordCompletedManualDownload(manualRow, downloadItem);
+  } else {
+    recordInterruptedDownload(manualRow, downloadDelta, downloadItem);
+  }
+}
+
+// the publisher page cells of the row the link came from are copied when that page was reached
+function startManualRow(manualTab) {
+  if (self.readStageCells(manualTab.doi, manualTab.manualPageLabel, self.STAGE_PUBLISHER_PAGE) === null) {
+    const clickedPublisherPage = self.readStageCells(manualTab.doi, manualTab.clickedPageNumber, self.STAGE_PUBLISHER_PAGE);
+    recordManualPublisherPage(manualTab, clickedPublisherPage);
+  }
+}
+
+function recordManualPublisherPage(manualTab, clickedPublisherPage) {
+  if (clickedPublisherPage?.stageStatus === self.STATUS_SUCCESS) {
+    recordProgressStage(manualTab.doi, manualTab.manualPageLabel, self.STAGE_PUBLISHER_PAGE,
+                        clickedPublisherPage.stageStatus, clickedPublisherPage.stageResult);
+  } else {
+    recordProgressStage(manualTab.doi, manualTab.manualPageLabel, self.STAGE_PUBLISHER_PAGE,
+                        `${self.STATUS_SUCCESS}: opened by hand`, manualTab.clickedUrl);
+  }
+}
+
+function recordCompletedManualDownload(manualRow, downloadItem) {
+  const fileName = readFileBasename(downloadItem.filename);
+  self.reportStatus(`📥 PDF downloaded by hand for ${manualRow.doi}: ${fileName}`);
+  recordDownload(manualRow, `${self.STATUS_SUCCESS}: downloaded by hand`, fileName);
 }
 
 function isCaptureDownload(activeSession, downloadItem) {
@@ -492,8 +557,17 @@ function readManualTabs() {
 }
 
 function createManualTab(doi, pageNumber, clickedUrl) {
-  const manualPageLabel = pageNumber + MANUAL_PAGE_LABEL_SUFFIX;
+  const manualPageLabel = createManualPageLabel(pageNumber);
   return { doi, clickedPageNumber: pageNumber, manualPageLabel, clickedUrl, pdfResponses: [] };
+}
+
+// a link in a row of a PDF found by hand continues in that row
+function createManualPageLabel(pageNumber) {
+  if (String(pageNumber).endsWith(MANUAL_PAGE_LABEL_SUFFIX)) {
+    return pageNumber;
+  } else {
+    return pageNumber + MANUAL_PAGE_LABEL_SUFFIX;
+  }
 }
 
 function storeManualTabs(manualTabs) {
@@ -520,10 +594,124 @@ async function forgetManualTab(closedTabId) {
   }
 }
 
-// forgetAllManualTabs is an entry point function
-// Firefox numbers its tabs anew when it starts, so the stored tab ids no longer apply
-function forgetAllManualTabs() {
-  return storeManualTabs({});
+// forgetManualTabsAndDownloads is an entry point function
+// Firefox numbers its tabs and downloads anew when it starts, so the stored ids no longer apply
+async function forgetManualTabsAndDownloads() {
+  await storeManualTabs({});
+  await storeManualDownloads({});
+}
+
+// noticeManualTabResponse is an entry point function
+function noticeManualTabResponse(responseDetails) {
+  if (isPdfResponse(responseDetails)) {
+    return noticeManualPdfResponse(responseDetails);
+  } else {
+    return Promise.resolve();
+  }
+}
+
+async function noticeManualPdfResponse(responseDetails) {
+  const manualTabs = await readManualTabs();
+  const manualTab = manualTabs[responseDetails.tabId];
+  if (manualTab !== undefined) {
+    manualTab.pdfResponses.push(createPdfResponse(responseDetails));
+    await storeManualTabs(manualTabs);
+    recordManualPdfResponse(manualTab, responseDetails);
+  }
+}
+
+function createPdfResponse(responseDetails) {
+  return { pdfUrl: responseDetails.url, pdfFileName: readPdfFileName(responseDetails) };
+}
+
+function readPdfFileName(responseDetails) {
+  const contentDisposition = readOriginalHeaderValue(responseDetails, "content-disposition");
+  const fileNameMatch = contentDisposition.match(CONTENT_DISPOSITION_FILE_NAME_PATTERN);
+  if (fileNameMatch !== null) {
+    return fileNameMatch[1];
+  } else {
+    return new URL(responseDetails.url).pathname.split("/").pop();
+  }
+}
+
+// Firefox shows a PDF that is not sent as an attachment, and the download of an attachment is recorded when it ends
+function recordManualPdfResponse(manualTab, responseDetails) {
+  if (!isAttachmentResponse(responseDetails)) {
+    recordViewedManualPdf(manualTab, responseDetails.url);
+  }
+}
+
+function recordViewedManualPdf(manualTab, pdfUrl) {
+  startManualRow(manualTab);
+  recordProgressStage(manualTab.doi, manualTab.manualPageLabel, self.STAGE_PDF_CAPTURE,
+                      `${self.STATUS_SUCCESS}: viewed by hand`, pdfUrl);
+  if (!isDownloadedByHand(manualTab)) {
+    recordProgressStage(manualTab.doi, manualTab.manualPageLabel, self.STAGE_PDF_DOWNLOAD,
+                        `${self.STATUS_PENDING}: viewed, not downloaded yet`, null);
+  }
+}
+
+function isDownloadedByHand(manualTab) {
+  const manualDownloadCells = self.readStageCells(manualTab.doi, manualTab.manualPageLabel, self.STAGE_PDF_DOWNLOAD);
+  return manualDownloadCells?.stageStatus?.startsWith(self.STATUS_SUCCESS) ?? false;
+}
+
+// assignManualDownload is an entry point function
+// the active tab can change before a download ends, so a download is assigned to its tab when it starts
+async function assignManualDownload(downloadItem) {
+  const manualTabs = await readManualTabs();
+  const manualTab = await findManualDownloadTab(manualTabs, downloadItem);
+  if (manualTab !== undefined) {
+    await storeManualDownload(downloadItem.id, manualTab);
+  }
+}
+
+function findManualDownloadTab(manualTabs, downloadItem) {
+  const manualTabWithUrl = Object.values(manualTabs).find((manualTab) => hasPdfUrl(manualTab, downloadItem.url));
+  if (manualTabWithUrl !== undefined) {
+    return Promise.resolve(manualTabWithUrl);
+  } else if (downloadItem.url.startsWith(PDF_VIEWER_DOWNLOAD_URL_START)) {
+    return findActiveManualTab(manualTabs, downloadItem);
+  } else {
+    return Promise.resolve(undefined);
+  }
+}
+
+function hasPdfUrl(manualTab, downloadUrl) {
+  return manualTab.pdfResponses.some((pdfResponse) => pdfResponse.pdfUrl === downloadUrl);
+}
+
+// Firefox's PDF viewer saves a PDF from a blob: address without referrer, and the user saves it in the active tab
+async function findActiveManualTab(manualTabs, downloadItem) {
+  const [activeTab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+  const activeManualTab = manualTabs[activeTab?.id];
+  if (activeManualTab !== undefined) {
+    return checkPdfFileName(activeManualTab, downloadItem);
+  } else {
+    return undefined;
+  }
+}
+
+function checkPdfFileName(manualTab, downloadItem) {
+  const fileName = readFileBasename(downloadItem.filename);
+  if (hasPdfFileName(manualTab, fileName)) {
+    return manualTab;
+  } else {
+    self.reportStatus(`Not recording ${fileName} for ${manualTab.doi}: it is not a PDF shown in the tab`);
+    return undefined;
+  }
+}
+
+// Firefox adds a number such as (1) to the name of a file that exists already
+function hasPdfFileName(manualTab, fileName) {
+  const originalFileName = fileName.replace(DUPLICATE_FILE_NAME_SUFFIX_PATTERN, "");
+  return manualTab.pdfResponses.some((pdfResponse) => pdfResponse.pdfFileName === originalFileName);
+}
+
+async function storeManualDownload(downloadId, manualTab) {
+  const manualDownloads = await readManualDownloads();
+  manualDownloads[downloadId] = manualTab;
+  await storeManualDownloads(manualDownloads);
 }
 
 // saveLog is an entry point function
@@ -537,7 +725,8 @@ const exportedBackgroundFunctions = {
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
   recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
   saveLog, sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
-  forgetAllManualTabs, forgetManualTab, watchManualTab, watchTabOpenedFromManualTab,
+  assignManualDownload, forgetManualTab, forgetManualTabsAndDownloads, noticeManualTabResponse, watchManualTab,
+  watchTabOpenedFromManualTab,
 };
 
 /* istanbul ignore next */

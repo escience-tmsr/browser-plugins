@@ -6,7 +6,8 @@ const {
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
   recordCaptureFailure, recordContentProgress, recordDownload, replaceSlashes, reportPdfDownloadFailure, sanitizeDoi,
   saveLog, sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
-  forgetAllManualTabs, forgetManualTab, watchManualTab, watchTabOpenedFromManualTab,
+  assignManualDownload, forgetManualTab, forgetManualTabsAndDownloads, noticeManualTabResponse, watchManualTab,
+  watchTabOpenedFromManualTab,
 } = require("../src/background.functions");
 const {
   STATUS_SUCCESS, STATUS_NOT_FOUND, STATUS_ACCESS_ERROR, STATUS_SKIPPED, STATUS_PENDING,
@@ -25,6 +26,10 @@ const BLOCKED_URL = "https://publisher.example/pdf/1.pdf";
 const ROBOTS_BLOCK_REASON = "blocked by robots.txt";
 const BLOCK_STATUS = `${STATUS_ACCESS_ERROR}: ${ROBOTS_BLOCK_REASON}`;
 const CAPTURE_PAGE_NUMBER = 2;
+const CLICKED_URL = "https://publisher.example/article/1";
+const MANUAL_PAGE_LABEL = "1 (by hand)";
+const VIEWER_PDF_URL = "https://pdf.publisher.example/1-S0004-main.pdf?token=abc";
+const VIEWER_FILE_NAME = "1-S0004-main.pdf";
 const OTHER_SESSION = { doi: "10.1234/other", pageNumber: 3 };
 const OTHER_PDF_FILENAME = "10.1234_other.pdf";
 
@@ -45,6 +50,20 @@ function resetBackgroundState() {
   global.downloadLog = "";
   global.jobPageCounter = 0;
   global.pageLoadTimeoutId = null;
+}
+
+function createManualTab(pdfResponses = []) {
+  return { doi: DOI, clickedPageNumber: "1", manualPageLabel: MANUAL_PAGE_LABEL, clickedUrl: CLICKED_URL, pdfResponses };
+}
+
+// readManualTabs, storeManualTabs, readManualDownloads and storeManualDownloads, with storedValues as the storage
+function mockStorage(storedValues) {
+  global.browser.storage = {
+    local: {
+      get: jest.fn((storageKey) => Promise.resolve({ [storageKey]: storedValues[storageKey] })),
+      set: jest.fn((newValues) => Promise.resolve(Object.assign(storedValues, newValues))),
+    },
+  };
 }
 
 function expectPdfDownloadFailureReported(failureReasonPattern) {
@@ -604,7 +623,7 @@ describe("processIncomingPdfData", () => {
     global.browser.webRequest = { filterResponseData: jest.fn().mockReturnValue(fakeFilter) };
     // savePdfChunks / downloadAsFile
     global.browser.downloads = { download: jest.fn().mockResolvedValue(123) };
-    global.URL = { createObjectURL: jest.fn().mockReturnValue("blob:fake"), revokeObjectURL: jest.fn() };
+    Object.assign(URL, { createObjectURL: jest.fn().mockReturnValue("blob:fake"), revokeObjectURL: jest.fn() });
   });
 
   test("streams the PDF data and saves it as a download", async () => {
@@ -753,6 +772,43 @@ describe("processDownloadChange", () => {
   beforeEach(() => {
     global.browser.downloads = { search: jest.fn().mockResolvedValue([downloadItem()]) };
     global.captureSession = { doi: DOI, pageNumber: 1, lastMainUrl: PDF_URL };
+    mockStorage({});
+    // recordFinishedDownload / recordManualDownloadOutcome / startManualRow
+    self.readStageCells = jest.fn().mockReturnValue(null);
+  });
+
+  test("records a completed download by hand in the row of PDFs found by hand, also while a capture is armed", async () => {
+    const storedValues = { manualDownloads: { [DOWNLOAD_ID]: createManualTab() } };
+    mockStorage(storedValues);
+    const armedSession = global.captureSession;
+    await processDownloadChange(stateChange("complete"));
+    // recordFinishedDownload / recordManualDownloadOutcome / recordCompletedManualDownload / recordDownload / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_DOWNLOAD, `${STATUS_SUCCESS}: downloaded by hand`, PDF_FILENAME);
+    // recordFinishedDownload / recordManualDownloadOutcome / recordCompletedManualDownload
+    expect(self.reportStatus).toHaveBeenCalledWith(`📥 PDF downloaded by hand for ${DOI}: ${PDF_FILENAME}`);
+    // recordFinishedDownload / recordManualDownloadOutcome / startManualRow / recordManualPublisherPage / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PUBLISHER_PAGE, `${STATUS_SUCCESS}: opened by hand`, CLICKED_URL);
+    // recordFinishedDownload / takeManualDownload
+    expect(storedValues.manualDownloads).toEqual({});
+    // recordFinishedDownload
+    expect(global.captureSession).toBe(armedSession);
+  });
+
+  test("records an interrupted download by hand as failed", async () => {
+    mockStorage({ manualDownloads: { [DOWNLOAD_ID]: createManualTab() } });
+    browser.downloads.search.mockResolvedValue([downloadItem({ error: CANCELLED })]);
+    await processDownloadChange(stateChange("interrupted"));
+    // recordFinishedDownload / recordManualDownloadOutcome / recordInterruptedDownload / recordDownload / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_DOWNLOAD,
+      `${STATUS_ACCESS_ERROR}: Download interrupted (${CANCELLED})`, PDF_FILENAME);
+  });
+
+  test("ignores a download by hand that Firefox no longer knows", async () => {
+    mockStorage({ manualDownloads: { [DOWNLOAD_ID]: createManualTab() } });
+    browser.downloads.search.mockResolvedValue([]);
+    await processDownloadChange(stateChange("complete"));
+    // recordFinishedDownload / recordManualDownloadOutcome / recordCompletedManualDownload / recordDownload / recordProgressStage
+    expect(self.recordStage).not.toHaveBeenCalled();
   });
 
   test("a completed download is recorded, logged, and ends the capture", async () => {
@@ -925,13 +981,8 @@ describe("checkPageRequest", () => {
 });
 
 describe("watching tabs opened from the table", () => {
-  const CLICKED_URL = "https://publisher.example/article/1";
   const OPENED_TAB_ID = 456;
   const OTHER_TAB_ID = 789;
-
-  function createManualTab(pdfResponses = []) {
-    return { doi: DOI, clickedPageNumber: "1", manualPageLabel: "1 (by hand)", clickedUrl: CLICKED_URL, pdfResponses };
-  }
 
   function mockStoredManualTabs(manualTabs) {
     // readManualTabs and storeManualTabs
@@ -951,6 +1002,13 @@ describe("watching tabs opened from the table", () => {
       // storeManualTabs
       expect(readStoredManualTabs()).toEqual({ [TAB_ID]: createManualTab() });
       expect(self.reportStatus).toHaveBeenCalledWith(`Watching tab ${TAB_ID} for a PDF found by hand for ${DOI}`);
+    });
+
+    test("continues in the row of PDFs found by hand when a link in that row is clicked", async () => {
+      mockStoredManualTabs(undefined);
+      await watchManualTab(TAB_ID, DOI, MANUAL_PAGE_LABEL, CLICKED_URL);
+      // storeManualTabs
+      expect(readStoredManualTabs()[TAB_ID].manualPageLabel).toBe(MANUAL_PAGE_LABEL);
     });
 
     test("keeps the tabs that are watched already", async () => {
@@ -994,13 +1052,163 @@ describe("watching tabs opened from the table", () => {
     });
   });
 
-  describe("forgetAllManualTabs", () => {
-    test("forgets all watched tabs", async () => {
-      mockStoredManualTabs({ [TAB_ID]: createManualTab() });
-      await forgetAllManualTabs();
-      // storeManualTabs
-      expect(readStoredManualTabs()).toEqual({});
+  describe("forgetManualTabsAndDownloads", () => {
+    test("forgets all watched tabs and downloads", async () => {
+      const storedValues = { manualTabs: { [TAB_ID]: createManualTab() }, manualDownloads: { 7: createManualTab() } };
+      mockStorage(storedValues);
+      await forgetManualTabsAndDownloads();
+      // storeManualTabs and storeManualDownloads
+      expect(storedValues).toEqual({ manualTabs: {}, manualDownloads: {} });
     });
+  });
+});
+
+describe("noticeManualTabResponse", () => {
+  const PUBLISHER_URL = "https://linkinghub.example/retrieve/1";
+  let storedValues;
+
+  function createPdfResponseDetails(contentDisposition) {
+    const responseHeaders = [{ name: "Content-Type", value: "application/pdf" }];
+    if (contentDisposition) {
+      responseHeaders.push({ name: "Content-Disposition", value: contentDisposition });
+    }
+    return { tabId: TAB_ID, url: VIEWER_PDF_URL, responseHeaders };
+  }
+
+  function mockStageCells(stageCellsByRowAndStage) {
+    // recordViewedManualPdf / startManualRow and recordViewedManualPdf / isDownloadedByHand
+    self.readStageCells = jest.fn((doi, pageNumber, stageName) => stageCellsByRowAndStage[`${pageNumber}/${stageName}`] ?? null);
+  }
+
+  beforeEach(() => {
+    storedValues = { manualTabs: { [TAB_ID]: createManualTab() } };
+    mockStorage(storedValues);
+    mockStageCells({});
+  });
+
+  test("ignores a response that is not a PDF", async () => {
+    await noticeManualTabResponse({ tabId: TAB_ID, url: CLICKED_URL, responseHeaders: [{ name: "Content-Type", value: "text/html" }] });
+    // noticeManualPdfResponse / readManualTabs
+    expect(browser.storage.local.get).not.toHaveBeenCalled();
+  });
+
+  test("ignores a PDF in a tab that is not watched", async () => {
+    await noticeManualTabResponse({ ...createPdfResponseDetails(), tabId: TAB_ID + 1 });
+    // noticeManualPdfResponse / recordManualPdfResponse / recordViewedManualPdf / recordProgressStage
+    expect(self.recordStage).not.toHaveBeenCalled();
+  });
+
+  test("remembers a PDF with the file name from its response, keeping its case", async () => {
+    await noticeManualTabResponse(createPdfResponseDetails(`inline; filename=${VIEWER_FILE_NAME}`));
+    // noticeManualPdfResponse / storeManualTabs
+    expect(storedValues.manualTabs[TAB_ID].pdfResponses).toEqual([{ pdfUrl: VIEWER_PDF_URL, pdfFileName: VIEWER_FILE_NAME }]);
+  });
+
+  test("remembers a PDF without a file name in its response with the last part of its address", async () => {
+    await noticeManualTabResponse(createPdfResponseDetails());
+    // noticeManualPdfResponse / storeManualTabs
+    expect(storedValues.manualTabs[TAB_ID].pdfResponses).toEqual([{ pdfUrl: VIEWER_PDF_URL, pdfFileName: VIEWER_FILE_NAME }]);
+  });
+
+  test("records a PDF shown in a watched tab as viewed, starting the new row with the clicked row's publisher page", async () => {
+    mockStageCells({ [`1/${STAGE_PUBLISHER_PAGE}`]: { stageStatus: STATUS_SUCCESS, stageResult: PUBLISHER_URL } });
+    await noticeManualTabResponse(createPdfResponseDetails());
+    // noticeManualPdfResponse / recordManualPdfResponse / recordViewedManualPdf / startManualRow / recordManualPublisherPage / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PUBLISHER_PAGE, STATUS_SUCCESS, PUBLISHER_URL);
+    // noticeManualPdfResponse / recordManualPdfResponse / recordViewedManualPdf / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_CAPTURE, `${STATUS_SUCCESS}: viewed by hand`, VIEWER_PDF_URL);
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_DOWNLOAD, `${STATUS_PENDING}: viewed, not downloaded yet`, null);
+  });
+
+  test("starts the new row with the clicked address when the clicked row's publisher page was not reached", async () => {
+    mockStageCells({ [`1/${STAGE_PUBLISHER_PAGE}`]: { stageStatus: `${STATUS_ACCESS_ERROR}: blocked by robots.txt`, stageResult: CLICKED_URL } });
+    await noticeManualTabResponse(createPdfResponseDetails());
+    // noticeManualPdfResponse / recordManualPdfResponse / recordViewedManualPdf / startManualRow / recordManualPublisherPage / recordProgressStage
+    expect(self.recordStage).toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PUBLISHER_PAGE, `${STATUS_SUCCESS}: opened by hand`, CLICKED_URL);
+  });
+
+  test("does not start the new row again", async () => {
+    mockStageCells({ [`${MANUAL_PAGE_LABEL}/${STAGE_PUBLISHER_PAGE}`]: { stageStatus: STATUS_SUCCESS, stageResult: PUBLISHER_URL } });
+    await noticeManualTabResponse(createPdfResponseDetails());
+    // noticeManualPdfResponse / recordManualPdfResponse / recordViewedManualPdf / startManualRow / recordManualPublisherPage / recordProgressStage
+    expect(self.recordStage).not.toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PUBLISHER_PAGE, expect.anything(), expect.anything());
+  });
+
+  test("keeps a download by hand when the PDF is shown again", async () => {
+    mockStageCells({ [`${MANUAL_PAGE_LABEL}/${STAGE_PDF_DOWNLOAD}`]: { stageStatus: `${STATUS_SUCCESS}: downloaded by hand`, stageResult: VIEWER_FILE_NAME } });
+    await noticeManualTabResponse(createPdfResponseDetails());
+    // noticeManualPdfResponse / recordManualPdfResponse / recordViewedManualPdf / recordProgressStage
+    expect(self.recordStage).not.toHaveBeenCalledWith(DOI, MANUAL_PAGE_LABEL, STAGE_PDF_DOWNLOAD, expect.anything(), null);
+  });
+
+  test("leaves a PDF sent as an attachment to its download", async () => {
+    await noticeManualTabResponse(createPdfResponseDetails(`attachment; filename="${VIEWER_FILE_NAME}"`));
+    // noticeManualPdfResponse / storeManualTabs
+    expect(storedValues.manualTabs[TAB_ID].pdfResponses).toEqual([{ pdfUrl: VIEWER_PDF_URL, pdfFileName: VIEWER_FILE_NAME }]);
+    // noticeManualPdfResponse / recordManualPdfResponse / recordViewedManualPdf / recordProgressStage
+    expect(self.recordStage).not.toHaveBeenCalled();
+  });
+});
+
+describe("assignManualDownload", () => {
+  const DOWNLOAD_ID = 42;
+  const VIEWER_DOWNLOAD_URL = "blob:resource://pdf.js/3f2a";
+  const DOWNLOAD_FOLDER = "/home/user/Downloads/";
+  const MANUAL_TAB = createManualTab([{ pdfUrl: VIEWER_PDF_URL, pdfFileName: VIEWER_FILE_NAME }]);
+  let storedValues;
+
+  beforeEach(() => {
+    storedValues = { manualTabs: { [TAB_ID]: MANUAL_TAB } };
+    mockStorage(storedValues);
+    // findManualDownloadTab / findActiveManualTab
+    global.browser.tabs = { query: jest.fn().mockResolvedValue([{ id: TAB_ID }]) };
+  });
+
+  test("assigns a download of a PDF address seen in a watched tab to that tab's row", async () => {
+    await assignManualDownload({ id: DOWNLOAD_ID, url: VIEWER_PDF_URL, filename: DOWNLOAD_FOLDER + "other-name.pdf" });
+    // storeManualDownload / storeManualDownloads
+    expect(storedValues.manualDownloads).toEqual({ [DOWNLOAD_ID]: MANUAL_TAB });
+    // findManualDownloadTab / findActiveManualTab
+    expect(browser.tabs.query).not.toHaveBeenCalled();
+  });
+
+  test("assigns a download from Firefox's PDF viewer to the active watched tab with a PDF of that name", async () => {
+    await assignManualDownload({ id: DOWNLOAD_ID, url: VIEWER_DOWNLOAD_URL, filename: DOWNLOAD_FOLDER + VIEWER_FILE_NAME });
+    // storeManualDownload / storeManualDownloads
+    expect(storedValues.manualDownloads).toEqual({ [DOWNLOAD_ID]: MANUAL_TAB });
+    // findManualDownloadTab / findActiveManualTab
+    expect(browser.tabs.query).toHaveBeenCalledWith({ active: true, lastFocusedWindow: true });
+  });
+
+  test("ignores the number that Firefox adds to the name of a file that exists already", async () => {
+    await assignManualDownload({ id: DOWNLOAD_ID, url: VIEWER_DOWNLOAD_URL, filename: DOWNLOAD_FOLDER + "1-S0004-main(1).pdf" });
+    await assignManualDownload({ id: DOWNLOAD_ID + 1, url: VIEWER_DOWNLOAD_URL, filename: DOWNLOAD_FOLDER + "1-S0004-main (2).pdf" });
+    // storeManualDownload / storeManualDownloads
+    expect(Object.keys(storedValues.manualDownloads)).toEqual([String(DOWNLOAD_ID), String(DOWNLOAD_ID + 1)]);
+  });
+
+  test("does not assign a download from Firefox's PDF viewer with another file name, and reports it", async () => {
+    await assignManualDownload({ id: DOWNLOAD_ID, url: VIEWER_DOWNLOAD_URL, filename: DOWNLOAD_FOLDER + "other-name.pdf" });
+    // storeManualDownload / storeManualDownloads
+    expect(storedValues.manualDownloads).toBeUndefined();
+    // findManualDownloadTab / findActiveManualTab / checkPdfFileName
+    expect(self.reportStatus).toHaveBeenCalledWith(`Not recording other-name.pdf for ${DOI}: it is not a PDF shown in the tab`);
+  });
+
+  test("does not assign a download from Firefox's PDF viewer when the active tab is not watched", async () => {
+    // findManualDownloadTab / findActiveManualTab
+    browser.tabs.query.mockResolvedValue([{ id: TAB_ID + 1 }]);
+    await assignManualDownload({ id: DOWNLOAD_ID, url: VIEWER_DOWNLOAD_URL, filename: DOWNLOAD_FOLDER + VIEWER_FILE_NAME });
+    // storeManualDownload / storeManualDownloads
+    expect(storedValues.manualDownloads).toBeUndefined();
+  });
+
+  test("does not assign another download", async () => {
+    await assignManualDownload({ id: DOWNLOAD_ID, url: "https://other.example/file.zip", filename: DOWNLOAD_FOLDER + "file.zip" });
+    // storeManualDownload / storeManualDownloads
+    expect(storedValues.manualDownloads).toBeUndefined();
+    // findManualDownloadTab / findActiveManualTab
+    expect(browser.tabs.query).not.toHaveBeenCalled();
   });
 });
 
@@ -1010,7 +1218,7 @@ describe("saveLog", () => {
   beforeEach(() => {
     // downloadAsFile
     global.browser.downloads = { download: jest.fn().mockResolvedValue(1) };
-    global.URL = { createObjectURL: jest.fn().mockReturnValue(LOG_OBJECT_URL), revokeObjectURL: jest.fn() };
+    Object.assign(URL, { createObjectURL: jest.fn().mockReturnValue(LOG_OBJECT_URL), revokeObjectURL: jest.fn() });
   });
 
   test("saves the log as a csv file and reports it once the download has started", async () => {

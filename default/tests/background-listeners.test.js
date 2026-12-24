@@ -23,7 +23,7 @@ const RESPONSE_LISTENER_OPTIONS = ["blocking", "responseHeaders"];
 
 function mockBackgroundEnvironment() {
   global.browser = {
-    downloads: { onChanged: { addListener: jest.fn() } },
+    downloads: { onChanged: { addListener: jest.fn() }, onCreated: { addListener: jest.fn() } },
     runtime: { onMessage: { addListener: jest.fn() }, onStartup: { addListener: jest.fn() } },
     tabs: { onCreated: { addListener: jest.fn() }, onRemoved: { addListener: jest.fn() } },
     webRequest: { onBeforeRequest: { addListener: jest.fn() }, onHeadersReceived: { addListener: jest.fn() } },
@@ -33,7 +33,9 @@ function mockBackgroundEnvironment() {
     armCaptureAndNavigate: jest.fn().mockResolvedValue(undefined),
     armCaptureOnly: jest.fn().mockResolvedValue(true),
     checkPageRequest: jest.fn().mockResolvedValue({}),
-    forgetAllManualTabs: jest.fn().mockResolvedValue(undefined),
+    assignManualDownload: jest.fn().mockResolvedValue(undefined),
+    forgetManualTabsAndDownloads: jest.fn().mockResolvedValue(undefined),
+    noticeManualTabResponse: jest.fn().mockResolvedValue(undefined),
     forgetManualTab: jest.fn().mockResolvedValue(undefined),
     isAttachmentResponse: jest.fn().mockReturnValue(false),
     isCapturingPdfInTab: jest.fn().mockReturnValue(true),
@@ -77,7 +79,10 @@ describe("registerBackgroundListeners", () => {
     expect(browser.downloads.onChanged.addListener).toHaveBeenCalledWith(self.processDownloadChange);
     expect(browser.tabs.onCreated.addListener).toHaveBeenCalledWith(self.watchTabOpenedFromManualTab);
     expect(browser.tabs.onRemoved.addListener).toHaveBeenCalledWith(self.forgetManualTab);
-    expect(browser.runtime.onStartup.addListener).toHaveBeenCalledWith(self.forgetAllManualTabs);
+    expect(browser.webRequest.onHeadersReceived.addListener)
+      .toHaveBeenCalledWith(self.noticeManualTabResponse, { urls: ["<all_urls>"], types: ["main_frame", "sub_frame"] }, ["responseHeaders"]);
+    expect(browser.downloads.onCreated.addListener).toHaveBeenCalledWith(self.assignManualDownload);
+    expect(browser.runtime.onStartup.addListener).toHaveBeenCalledWith(self.forgetManualTabsAndDownloads);
     expect(browser.runtime.onMessage.addListener).toHaveBeenCalledWith(handleMessage);
   });
 });

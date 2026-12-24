@@ -8,8 +8,9 @@
     <style>
       html, body { height: 100%; }
       body { font-family: sans-serif; font-size: 13px; margin: 0; display: flex; flex-direction: column; }
-      /* Two equal halves, each with a fixed heading above its own scrolling area. */
+      /* Two equal halves, or one part on its own, each with a fixed heading above its own scrolling area. */
       .pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+      .pane[hidden] { display: none; }
       .pane + .pane { border-top: 1px solid #ccc; }
       .scroll-box { flex: 1; min-height: 0; position: relative; display: flex; }
       .scroll { flex: 1; min-width: 0; overflow: auto; }
@@ -27,9 +28,11 @@
       h1 { flex: none; font-size: 18px; margin: 10px 8px 0; }
       h2 { font-size: 15px; margin: 10px 8px 6px; }
       .count { font-weight: normal; color: #555; }
-      .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 8px 6px; font-size: 12px; }
+      .controls {
+        flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 8px 8px 0; font-size: 12px;
+      }
       .controls button { padding: 1px 8px; font-size: 12px; cursor: pointer; }
-      .controls input { font-size: 12px; }
+      .controls input, .controls select { font-size: 12px; }
       table { border-collapse: collapse; width: 100%; }
       th, td {
         border: 1px solid #ccc; vertical-align: top; text-align: left;
@@ -47,24 +50,33 @@
   </head>
   <body>
     <h1>TMSR DOI Downloader</h1>
+    <div class="controls">
+      <label>DOI: <input type="text" id="doi-input" size="28" placeholder="10.1613/jair.49"></label>
+      <button type="button" id="process-doi">Process DOI</button>
+      <button type="button" id="doi-list"
+              title="Process the DOIs of a text file with one DOI per line">Process DOI list</button>
+      <button type="button" id="stop-doi-list" title="Stop processing the DOIs">Stop</button>
+      <label>Folder in Downloads:
+        <input type="text" id="download-folder" size="24"
+               title="Where the PDFs and the CSV are saved; empty for a new folder for this session">
+      </label>
+      <button type="button" id="progress-csv"
+              title="The DOIs and the full paths of their saved PDFs, as a CSV file">Download Progress CSV</button>
+      <button type="button" id="reorganize-progress"
+              title="Put each DOI's rows together, with the DOIs without a saved PDF at the bottom">Reorganize table</button>
+      <!-- Firefox would otherwise restore the previous choice on a reload, while both parts are shown -->
+      <label>Show:
+        <select id="shown-parts" autocomplete="off">
+          <option value="both" selected>Progress and log</option>
+          <option value="progress">Progress only</option>
+          <option value="log">Log only</option>
+        </select>
+      </label>
+      <input type="file" id="doi-list-file" accept=".txt,text/plain" hidden>
+    </div>
+
     <section class="pane">
       <h2>Progress <span class="count" id="progress-count"></span></h2>
-      <div class="controls">
-        <label>DOI: <input type="text" id="doi-input" size="28" placeholder="10.1613/jair.49"></label>
-        <button type="button" id="process-doi">Process DOI</button>
-        <button type="button" id="doi-list"
-                title="Process the DOIs of a text file with one DOI per line">Process DOI list</button>
-        <button type="button" id="stop-doi-list" title="Stop processing the DOIs">Stop</button>
-        <label>Folder in Downloads:
-          <input type="text" id="download-folder" size="24"
-                 title="Where the PDFs and the CSV are saved; empty for a new folder for this session">
-        </label>
-        <button type="button" id="progress-csv"
-                title="The DOIs and the full paths of their saved PDFs, as a CSV file">Download CSV</button>
-        <button type="button" id="reorganize-progress"
-                title="Put each DOI's rows together, with the DOIs without a saved PDF at the bottom">Reorganize table</button>
-        <input type="file" id="doi-list-file" accept=".txt,text/plain" hidden>
-      </div>
       <div class="scroll-box">
         <div class="scroll" id="progress"></div>
         <button class="new-entries-button" id="progress-new" hidden></button>

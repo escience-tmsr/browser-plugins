@@ -1,8 +1,9 @@
 const { STATUS_SUCCESS, STATUS_NOT_FOUND } = require("../src/progress-table");
 const {
   STATUS_VIEW_PAGE, PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID, COUNT_ID_SUFFIX, NEW_ENTRIES_ID_SUFFIX, SCROLLED_CLASS,
-  SCROLL_BOTTOM_TOLERANCE_PX, CSV_BUTTON_ID, REORGANIZE_BUTTON_ID, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID, STOP_DOI_LIST_BUTTON_ID,
-  DOWNLOAD_FOLDER_INPUT_ID, DOI_INPUT_ID, PROCESS_DOI_BUTTON_ID, MISSING_DOI_TEXT,
+  SCROLL_BOTTOM_TOLERANCE_PX, CSV_BUTTON_ID, REORGANIZE_BUTTON_ID, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID,
+  STOP_DOI_LIST_BUTTON_ID, DOWNLOAD_FOLDER_INPUT_ID, DOI_INPUT_ID, PROCESS_DOI_BUTTON_ID, MISSING_DOI_TEXT,
+  SHOWN_PARTS_SELECT_ID,
 } = require("../src/status-view");
 
 const DOI = "10.1000/example";
@@ -27,11 +28,12 @@ const BOTTOM_POSITION = CONTENT_HEIGHT - VIEW_HEIGHT;
 
 let statusView;
 
-// the same structure as status-view.html: a heading with a count, and a scroll box
+// the same structure as status-view.html: a pane with a heading with a count, and a scroll box
 // with the scrolling area and its "new entries" button
 function createPaneHtml(scrollAreaId) {
-  return `<h2><span id="${scrollAreaId}${COUNT_ID_SUFFIX}"></span></h2>
-    <div><div id="${scrollAreaId}"></div><button id="${scrollAreaId}${NEW_ENTRIES_ID_SUFFIX}" hidden></button></div>`;
+  return `<section class="pane"><h2><span id="${scrollAreaId}${COUNT_ID_SUFFIX}"></span></h2>
+    <div><div id="${scrollAreaId}"></div><button id="${scrollAreaId}${NEW_ENTRIES_ID_SUFFIX}" hidden></button></div>
+    </section>`;
 }
 
 function setUpStatusPage() {
@@ -39,6 +41,8 @@ function setUpStatusPage() {
     `<button id="${REORGANIZE_BUTTON_ID}"></button>` +
     `<button id="${STOP_DOI_LIST_BUTTON_ID}"></button><input type="file" id="${DOI_LIST_FILE_INPUT_ID}" hidden>` +
     `<input type="text" id="${DOWNLOAD_FOLDER_INPUT_ID}">` +
+    `<select id="${SHOWN_PARTS_SELECT_ID}"><option value="both" selected></option><option value="progress"></option>` +
+    `<option value="log"></option></select>` +
     `<input type="text" id="${DOI_INPUT_ID}"><button id="${PROCESS_DOI_BUTTON_ID}"></button>` +
     createPaneHtml(PROGRESS_ELEMENT_ID) + createPaneHtml(LOG_ELEMENT_ID);
 }
@@ -593,6 +597,68 @@ describe("processing a single DOI", () => {
     document.getElementById(PROCESS_DOI_BUTTON_ID).click();
     await waitForDoiRequest();
     expect(findDoiInput().value).toBe("???");
+  });
+});
+
+describe("choosing the shown parts", () => {
+  function findPane(scrollArea) {
+    return scrollArea.closest(".pane");
+  }
+
+  // jsdom does not open the list, so the change event that Firefox sends after a choice is sent by hand
+  function chooseShownParts(shownPartsChoice) {
+    const shownPartsSelect = document.getElementById(SHOWN_PARTS_SELECT_ID);
+    shownPartsSelect.value = shownPartsChoice;
+    shownPartsSelect.dispatchEvent(new Event("change"));
+  }
+
+  beforeEach(async () => {
+    setUpStatusPage();
+    await statusView.initStatusView();
+  });
+
+  test("shows only the progress table", () => {
+    chooseShownParts("progress");
+    // watchShownPartsChoice / showChosenParts / showOrHidePart
+    expect(findPane(findProgressArea()).hidden).toBe(false);
+    expect(findPane(findLogArea()).hidden).toBe(true);
+  });
+
+  test("shows only the log", () => {
+    chooseShownParts("log");
+    // watchShownPartsChoice / showChosenParts / showOrHidePart
+    expect(findPane(findProgressArea()).hidden).toBe(true);
+    expect(findPane(findLogArea()).hidden).toBe(false);
+  });
+
+  test("shows both parts again", () => {
+    chooseShownParts("log");
+    chooseShownParts("both");
+    // watchShownPartsChoice / showChosenParts / showOrHidePart
+    expect(findPane(findProgressArea()).hidden).toBe(false);
+    expect(findPane(findLogArea()).hidden).toBe(false);
+  });
+
+  test("keeps adding log lines to a hidden log", () => {
+    chooseShownParts("progress");
+    statusView.handleStatusViewMessage({ type: "status", text: LOG_TEXT });
+    // handleStatusViewMessage / appendLogLine
+    expect(findLogArea().textContent).toBe(LOG_TEXT);
+  });
+
+  test("shows a part that is shown again at its newest entries", () => {
+    chooseShownParts("progress");
+    setScrollPosition(findLogArea(), TOP_POSITION);
+    chooseShownParts("both");
+    // showChosenParts / showOrHidePart / jumpToBottom
+    expect(findLogArea().scrollTop).toBe(BOTTOM_POSITION);
+  });
+
+  test("keeps the scroll position of a part that stays shown", () => {
+    setScrollPosition(findProgressArea(), TOP_POSITION);
+    chooseShownParts("progress");
+    // showChosenParts / showOrHidePart / jumpToBottom
+    expect(findProgressArea().scrollTop).toBe(TOP_POSITION);
   });
 });
 

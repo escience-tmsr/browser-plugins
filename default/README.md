@@ -1,6 +1,6 @@
-# Default browser extension
+# TMSR DOI Downloader
 
-This browser extension reads a DOI and tries to download the PDF of the paper associated with the DOI. The advantage of using the extension is that paper PDFs can be retrieved semi-automatically when the browser user has gained access rights to the papers via another tab in the browser. The word *default* in the title refers to the extension not being developed with a specific target website in mind. PDFs of papers will be stored in a session folder in the user's `Downloads` directory. 
+This browser extension reads a DOI and tries to download the PDF of the paper associated with the DOI. The advantage of using the extension is that paper PDFs can be retrieved semi-automatically when the browser user has gained access rights to the papers via another tab in the browser. The extension is in the folder `default` because it was not developed with a specific target website in mind. PDFs of papers will be stored in a session folder in the user's `Downloads` directory. 
 
 ## Usage
 
@@ -15,13 +15,13 @@ The browser extension was developed for and tested in the [Firefox](https://www.
 The properties of the extension should be shown now, including the status message "Running". If the status message is "Stopped", additional steps might be necessary:
 
 6. Open [about:addons](about:addons) in the address bar of Firefox
-7. Click on the extension name (Default extension)
+7. Click on the extension name (TMSR DOI Downloader)
 8. Next click on "Allow" next to "Run in Private Windows".
 
 After these steps, the extension can be used for accessing paper PDFs via their DOIs:
 
 1. Access the extension by clicking on the jigsaw puzzle piece logo in the top right of the browser window: ![](../images/puzzle_piece.png "")
-2. Click on the extension's name, `Default extension`: its status tab opens, or comes to the front when it is open already
+2. Click on the extension's name, `TMSR DOI Downloader`: its status tab opens, or comes to the front when it is open already
 3. Fill in a DOI in the field `DOI` above the progress table and click the `Process DOI` button, or press Enter. Here is an example DOI from the open access journal [JAIR](https://jair.org): 10.1613/jair.49
 4. The status tab (see below) has a `Download CSV` button, which saves the DOIs and the full paths of their saved PDFs in the file `doi-progress-<folder>.csv` in the session folder, `<folder>` being the folder's name.
 
@@ -31,7 +31,7 @@ Before visiting a page, the extension checks the website's robots.txt file, foll
 
 ### Status table
 
-The extension works in its own status tab, named "DOI progress" and marked with the extension's icon, which a click on the extension's name in the toolbar opens. Above the progress table, it has the field and button for processing a DOI, the buttons for processing a DOI list and for stopping, the field for the download folder and the `Download CSV` button. A DOI's web page is opened in a background tab, so the status tab stays in view.
+The extension works in its own status tab, named "DOI progress" and marked with the extension's icon, which a click on the extension's name in the toolbar opens. The page shows the extension's name, "TMSR DOI Downloader", as its title. Above the progress table, it has the field and button for processing a DOI, the buttons for processing a DOI list and for stopping, the field for the download folder and the `Download CSV` button. A DOI's web page is opened in a background tab, so the status tab stays in view.
 
 The status tab contains:
 

@@ -101,7 +101,7 @@ the list will be stopped.
 
 ## 4. Code
 
-The JavaScript code of the browser plugin can be found in the [default](default) directory
+The JavaScript code of the browser plugin can be found in the [firefox](firefox) directory
 
 ---
 

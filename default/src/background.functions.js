@@ -13,6 +13,9 @@ const TIME_LIMIT_REASON = "time limit reached";
 const FINISHED_JOB_TAB_ID_KEY = "finishedJobTabId";
 // gentler on publishers when several DOIs of a list come from the same website
 const LIST_PAUSE_MS = 5000;
+// a skipped DOI has not contacted any website
+const SKIPPED_DOI_PAUSE_MS = 0;
+const ALREADY_SAVED_REASON = "already saved";
 const DOI_RESOLVER_URL = "https://doi.org/";
 const MAX_DOI_LENGTH = 100;
 const SEARCH_PHRASES = ["PDF", "download"];
@@ -113,7 +116,7 @@ function isUnfinishedStage(stageCells) {
 // finishJob is an entry point function
 // one DOI can send two end signals, such as "no link found" on a page reached by a link, and then the link's capture timeout
 function finishJob(doi, outcome) {
-  if (doi === runningJobDoi) {
+  if (runningJobDoi !== null && doi === runningJobDoi) {
     runningJobDoi = null;
     stopJobTimeLimit();
     self.reportStatus(`DOI finished: ${outcome}`);
@@ -135,7 +138,7 @@ async function markJobFinished() {
 async function continueDoiList(finishedJobTabId) {
   if (runningDoiList !== null) {
     await closeTab(finishedJobTabId);
-    startNextListDoiAfterPause();
+    startNextListDoi(LIST_PAUSE_MS);
   }
 }
 
@@ -144,10 +147,10 @@ function closeTab(tabId) {
   return browser.tabs.remove(tabId).catch(() => {});
 }
 
-function startNextListDoiAfterPause() {
+function startNextListDoi(pauseMs) {
   runningDoiList.currentIndex++;
   if (runningDoiList.currentIndex < runningDoiList.dois.length) {
-    listPauseTimeoutId = setTimeout(startCurrentListDoi, LIST_PAUSE_MS);
+    listPauseTimeoutId = setTimeout(startCurrentListDoi, pauseMs);
   } else {
     self.reportStatus(`Finished processing ${countDois(runningDoiList.dois.length)}`);
     runningDoiList = null;
@@ -157,7 +160,48 @@ function startNextListDoiAfterPause() {
 function startCurrentListDoi() {
   const currentDoi = runningDoiList.dois[runningDoiList.currentIndex];
   self.reportStatus(`DOI ${runningDoiList.currentIndex + 1} of ${runningDoiList.dois.length}: ${currentDoi}`);
-  return startJobForDoi(currentDoi);
+  return startUnsavedDoi(currentDoi);
+}
+
+// the list may be stopped or replaced while the download history is searched
+async function startUnsavedDoi(doi) {
+  const searchedDoiList = runningDoiList;
+  const savedPdf = await findSavedPdf(doi);
+  if (runningDoiList === searchedDoiList) {
+    return startOrSkipDoi(doi, savedPdf);
+  }
+}
+
+function startOrSkipDoi(doi, savedPdf) {
+  if (savedPdf === undefined) {
+    return startJobForDoi(doi);
+  } else {
+    return skipSavedDoi(doi, savedPdf);
+  }
+}
+
+// only files that Firefox saved itself are in its download history; without that history, the DOI is processed
+async function findSavedPdf(doi) {
+  const savedFilePaths = [makePdfFilename(doi), makeManualPdfFilename(doi)].map(createDownloadFilePath);
+  const downloadQuery = { query: [replaceSlashes(sanitizeDoi(doi))], state: "complete", exists: true };
+  const existingDownloads = await browser.downloads.search(downloadQuery).catch(() => []);
+  return existingDownloads.find((downloadItem) => savedFilePaths.some((filePath) => isSavedAs(downloadItem, filePath)));
+}
+
+// Windows separates folders with a backslash
+function isSavedAs(downloadItem, filePath) {
+  return downloadItem.filename.replaceAll("\\", "/").endsWith(`/${filePath}`);
+}
+
+// a row after the DOI's earlier rows keeps them as they are
+function skipSavedDoi(doi, savedPdf) {
+  const savedFileName = readFileBasename(savedPdf.filename);
+  const rowNumber = self.findLastPageNumber(doi) + 1;
+  self.reportStatus(`Skipped ${doi}: ${ALREADY_SAVED_REASON} as ${readDownloadFolder()}/${savedFileName}`);
+  const skippedStatus = `${self.STATUS_SKIPPED}: ${ALREADY_SAVED_REASON}`;
+  recordProgressStage(doi, rowNumber, self.STAGE_PDF_DOWNLOAD, skippedStatus, savedFileName);
+  self.recordSavedPdfPath(doi, rowNumber, savedPdf.filename);
+  startNextListDoi(SKIPPED_DOI_PAUSE_MS);
 }
 
 function countDois(doiCount) {

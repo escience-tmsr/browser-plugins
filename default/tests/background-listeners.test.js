@@ -35,6 +35,8 @@ function mockBackgroundEnvironment() {
     armCaptureOnly: jest.fn().mockResolvedValue(true),
     checkPageRequest: jest.fn().mockResolvedValue({}),
     assignManualDownload: jest.fn().mockResolvedValue(undefined),
+    finishJob: jest.fn().mockResolvedValue(undefined),
+    stopJobTimeLimit: jest.fn(),
     changeAttachmentToInline: jest.fn().mockReturnValue([{ name: "Content-Disposition", value: "inline" }]),
     isPageResponse: jest.fn().mockReturnValue(true),
     forgetManualTabsAndDownloads: jest.fn().mockResolvedValue(undefined),
@@ -113,6 +115,8 @@ describe("handleResponseHeaders", () => {
 
   test("captures a pdf response", () => {
     expect(handleResponseHeaders(RESPONSE_DETAILS)).toBeUndefined();
+    // captureIfPdfResponse / captureIncomingPdf / markPdfDetected
+    expect(self.stopJobTimeLimit).toHaveBeenCalledTimes(1);
     // captureIfPdfResponse / captureIncomingPdf / markPdfDetected
     expect(backgroundListeners.captureSession.sawPdf).toBe(true);
     expect(clearTimeout).toHaveBeenCalledWith(TIMEOUT_ID);
@@ -243,6 +247,8 @@ describe("handleMessage for a capture link request", () => {
     expect(self.armCaptureAndNavigate).not.toHaveBeenCalled();
     // handleCaptureLinkMessage / reportRejectedCaptureLink
     expect(self.reportStatus).toHaveBeenCalledWith(`skipping already processed url: ${PDF_URL}`);
+    // handleCaptureLinkMessage
+    expect(self.finishJob).toHaveBeenCalledWith(JOB_DOI, "link not followed");
   });
 
   test("reports an error when no tab id is known", () => {
@@ -251,5 +257,7 @@ describe("handleMessage for a capture link request", () => {
     expect(self.armCaptureAndNavigate).not.toHaveBeenCalled();
     // handleCaptureLinkMessage / reportRejectedCaptureLink
     expect(self.reportStatus).toHaveBeenCalledWith("Cannot download: missing tabId.", true);
+    // handleCaptureLinkMessage
+    expect(self.finishJob).toHaveBeenCalledWith(JOB_DOI, "link not followed");
   });
 });

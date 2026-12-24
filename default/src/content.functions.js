@@ -17,6 +17,7 @@ const LINK_CAPTURE_ERROR = "link capture error";
 const PAGE_SEARCH_SCHEDULED = "page search scheduled";
 const PAGE_ALREADY_PROCESSED = "page already processed";
 const NO_JOB_FOR_THIS_TAB = "no job for this tab";
+const FINISHED_JOB_TAB_ID_KEY = "finishedJobTabId";
 
 async function runStoredJob(myTabId) {
   const job = await readStoredJob();
@@ -45,10 +46,19 @@ function recordProgress(progressStage, doi, stageDetails) {
 async function readStoredJob() {
   self.reportStatus("Entered readStoredJob");
   try {
-    const storedValues = await browser.storage.local.get("job");
-    return storedValues.job;
+    const storedValues = await browser.storage.local.get(["job", FINISHED_JOB_TAB_ID_KEY]);
+    return readUnfinishedJob(storedValues);
   } catch (error) {
     self.reportStatus(`Error reading job from storage: ${error}`);
+    return null;
+  }
+}
+
+// the tab of a finished job is left alone
+function readUnfinishedJob(storedValues) {
+  if (storedValues.job?.tabId !== storedValues[FINISHED_JOB_TAB_ID_KEY]) {
+    return storedValues.job;
+  } else {
     return null;
   }
 }

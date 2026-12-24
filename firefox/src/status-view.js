@@ -18,13 +18,21 @@ const PROCESS_SINGLE_DOI_BUTTON_ID = "process-single-doi";
 const DOI_PROMPT_TEXT = "DOI to process, such as 10.1613/jair.49:";
 const MISSING_DOI_TEXT = "Please enter a DOI.";
 const START_DOI_LIST_MESSAGE_TYPE = "start-doi-list";
+const DOI_LIST_BUSY_STATE = "busy";
+const DOI_LIST_FINISHED_STATE = "finished";
+const DOI_LIST_STOPPED_STATE = "stopped";
 const STOP_DOI_LIST_MESSAGE_TYPE = "stop-doi-list";
+const RESUME_DOI_LIST_MESSAGE_TYPE = "resume-doi-list";
 const CSV_BUTTON_ID = "progress-csv";
 const REORGANIZE_PROGRESS_MESSAGE_TYPE = "reorganize-progress-table";
 const REORGANIZE_BUTTON_ID = "reorganize-progress";
 const DOI_LIST_BUTTON_ID = "doi-list";
 const DOI_LIST_FILE_INPUT_ID = "doi-list-file";
 const STOP_DOI_LIST_BUTTON_ID = "stop-doi-list";
+const CONTINUE_DOI_LIST_BUTTON_ID = "continue-doi-list";
+// the simple view has its own Stop and Continue buttons, next to the list's status
+const LIST_STOP_BUTTON_ID = "list-stop";
+const LIST_CONTINUE_BUTTON_ID = "list-continue";
 const DOI_LIST_LINE_BREAK_PATTERN = /\r\n|\r|\n/;
 const DOI_LIST_COMMENT_START = "#";
 const GET_DOWNLOAD_FOLDER_MESSAGE_TYPE = "get-download-folder";
@@ -37,6 +45,10 @@ const PRIMARY_MOUSE_BUTTON = 0;
 const MIDDLE_MOUSE_BUTTON = 1;
 const EMPTY_TAB_URL = "about:blank";
 const SHOWN_PARTS_SELECT_ID = "shown-parts";
+const SHOW_DETAILS_BUTTON_ID = "show-details";
+const SIMPLE_VIEW_CLASS = "simple-view";
+const SIMPLE_VIEW_CHOICE = "simple";
+const DEFAULT_DETAILS_CHOICE = "both";
 const PANE_CLASS = "pane";
 const SHOWN_PARTS_CHOICES = {
   both: [PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID],
@@ -346,6 +358,9 @@ function watchDoiListButtons(doiListFileInput) {
   document.getElementById(DOI_LIST_BUTTON_ID).addEventListener("click", () => doiListFileInput.click());
   doiListFileInput.addEventListener("change", () => startChosenDoiList(doiListFileInput));
   document.getElementById(STOP_DOI_LIST_BUTTON_ID).addEventListener("click", requestDoiListStop);
+  document.getElementById(LIST_STOP_BUTTON_ID).addEventListener("click", requestDoiListStop);
+  document.getElementById(CONTINUE_DOI_LIST_BUTTON_ID).addEventListener("click", requestDoiListResume);
+  document.getElementById(LIST_CONTINUE_BUTTON_ID).addEventListener("click", requestDoiListResume);
 }
 
 // an emptied file input lets the same file be chosen again
@@ -372,6 +387,11 @@ function requestDoiListStart(listedDois) {
 function requestDoiListStop() {
   return browser.runtime.sendMessage({ type: STOP_DOI_LIST_MESSAGE_TYPE })
     .catch(() => appendLogLine("Could not stop the DOI list."));
+}
+
+function requestDoiListResume() {
+  return browser.runtime.sendMessage({ type: RESUME_DOI_LIST_MESSAGE_TYPE })
+    .catch(() => appendLogLine("Could not continue the DOI list."));
 }
 
 // the field's text is used when the field is left or Enter is pressed, not while it is being typed
@@ -404,8 +424,33 @@ function showChosenDownloadFolder(folderButton, requestedFolderName, folderRespo
   }
 }
 
+// the page opens in the simple view, which hides the table, the log and the buttons that work on them;
+// Show details brings back the parts that were shown before
 function watchShownPartsChoice(shownPartsSelect) {
-  shownPartsSelect.addEventListener("change", () => showChosenParts(shownPartsSelect.value));
+  shownPartsSelect.addEventListener("change", () => applyShownPartsChoice(shownPartsSelect));
+  document.getElementById(SHOW_DETAILS_BUTTON_ID).addEventListener("click", () => showDetails(shownPartsSelect));
+}
+
+function applyShownPartsChoice(shownPartsSelect) {
+  if (shownPartsSelect.value !== SIMPLE_VIEW_CHOICE) {
+    shownPartsSelect.dataset.detailsChoice = shownPartsSelect.value;
+    showChosenParts(shownPartsSelect.value);
+  } else {
+    document.body.classList.add(SIMPLE_VIEW_CLASS);
+  }
+}
+
+function showDetails(shownPartsSelect) {
+  document.body.classList.remove(SIMPLE_VIEW_CLASS);
+  shownPartsSelect.value = shownPartsSelect.dataset.detailsChoice ?? DEFAULT_DETAILS_CHOICE;
+  jumpToNewestEntries();
+}
+
+// the table and the log had no height while they were hidden, so they start at their newest entries
+function jumpToNewestEntries() {
+  for (const scrollAreaId of Object.keys(ENTRY_KINDS)) {
+    jumpToBottom(findScrollArea(scrollAreaId));
+  }
 }
 
 // a hidden part keeps receiving its rows or lines, so it is complete when it is shown again
@@ -462,10 +507,14 @@ if (typeof module !== "undefined") {
     SCROLL_BOTTOM_TOLERANCE_PX, WATCH_MANUAL_TAB_MESSAGE_TYPE, EMPTY_TAB_URL, SAVE_PROGRESS_CSV_MESSAGE_TYPE,
     CSV_BUTTON_ID, REORGANIZE_PROGRESS_MESSAGE_TYPE, REORGANIZE_BUTTON_ID, START_DOI_LIST_MESSAGE_TYPE,
     STOP_DOI_LIST_MESSAGE_TYPE, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID,
-    STOP_DOI_LIST_BUTTON_ID, START_JOB_MESSAGE_TYPE, PROCESS_SINGLE_DOI_BUTTON_ID, DOI_PROMPT_TEXT, MISSING_DOI_TEXT,
+    STOP_DOI_LIST_BUTTON_ID, LIST_STOP_BUTTON_ID, CONTINUE_DOI_LIST_BUTTON_ID, LIST_CONTINUE_BUTTON_ID,
+    RESUME_DOI_LIST_MESSAGE_TYPE, START_JOB_MESSAGE_TYPE, PROCESS_SINGLE_DOI_BUTTON_ID, DOI_PROMPT_TEXT,
+    MISSING_DOI_TEXT,
     GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, SET_DOWNLOAD_FOLDER_MESSAGE_TYPE, DOWNLOAD_FOLDER_BUTTON_ID, DOWNLOAD_FOLDER_PROMPT_TEXT,
-    ILLEGAL_FOLDER_NAME_TEXT, SHOWN_PARTS_SELECT_ID,
-    openOrFocusStatusTab, handleStatusViewMessage, initStatusView,
+    ILLEGAL_FOLDER_NAME_TEXT, SHOWN_PARTS_SELECT_ID, DOI_LIST_BUSY_STATE, DOI_LIST_FINISHED_STATE, DOI_LIST_STOPPED_STATE,
+    SHOW_DETAILS_BUTTON_ID, SIMPLE_VIEW_CLASS, SIMPLE_VIEW_CHOICE, PROGRESS_TABLE_MESSAGE_TYPE,
+    PROGRESS_REQUEST_MESSAGE_TYPE,
+    openOrFocusStatusTab, handleStatusViewMessage, initStatusView, formatDoiCount,
   };
 }
 /* istanbul ignore next */

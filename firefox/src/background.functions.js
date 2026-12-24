@@ -48,9 +48,11 @@ const MANUAL_PDF_FILE_NAME_END = "-by-hand.pdf";
 const SESSION_FOLDER_NAME = createSessionFolderName(new Date());
 
 // global variables captureSession, jobPageCounter, pageLoadTimeoutId, runningJobDoi, jobTimeLimitId, runningDoiList,
-// listPauseTimeoutId, manualPdfCopies, repeatedManualPdfUrls, probedFileUrls, manualPageLabels and chosenDownloadFolder
+// reportedDoiList, listPauseTimeoutId, manualPdfCopies, repeatedManualPdfUrls, probedFileUrls, manualPageLabels and
+// chosenDownloadFolder
 // are declared in background-listeners.js
-// EMPTY_TAB_URL is defined in src/status-view.js, loaded via manifest.json
+// EMPTY_TAB_URL, DOI_LIST_BUSY_STATE, DOI_LIST_FINISHED_STATE and DOI_LIST_STOPPED_STATE are defined in
+// src/status-view.js, loaded via manifest.json
 // browser, clearTimeout, setTimeout, Blob and URL are provided by the environment
 // calls to functions preceded by self involve functions defined in other files
 
@@ -168,10 +170,81 @@ function closeTab(tabId) {
 function startNextListDoi(pauseMs) {
   runningDoiList.currentIndex++;
   if (runningDoiList.currentIndex < runningDoiList.dois.length) {
+    recordDoiListState(DOI_LIST_BUSY_STATE);
     listPauseTimeoutId = setTimeout(startCurrentListDoi, pauseMs);
   } else {
+    recordDoiListState(DOI_LIST_FINISHED_STATE);
     self.reportStatus(`Finished processing ${countDois(runningDoiList.dois.length)}`);
     runningDoiList = null;
+  }
+}
+
+// the simple view shows the last list, also after it has finished or was stopped, with the time it took
+function recordDoiListState(listState) {
+  reportedDoiList = {
+    dois: runningDoiList.dois, finishedCount: runningDoiList.currentIndex, listState,
+    startTime: runningDoiList.startTime, endTime: chooseListEndTime(listState),
+  };
+  sendProgressUpdate();
+}
+
+// the simple view counts the time of a busy list up by itself
+function chooseListEndTime(listState) {
+  if (listState === DOI_LIST_BUSY_STATE) {
+    return null;
+  } else {
+    return Date.now();
+  }
+}
+
+// resumeDoiList is an entry point function
+// a new list or a single DOI replaces a stopped list, which can then no longer be continued
+function resumeDoiList() {
+  if (reportedDoiList?.listState === DOI_LIST_STOPPED_STATE) {
+    return resumeStoppedDoiList();
+  } else {
+    return Promise.resolve();
+  }
+}
+
+// the DOI that was stopped starts again, and the time goes on from the time at the stop, without the pause
+function resumeStoppedDoiList() {
+  const stoppedListDuration = reportedDoiList.endTime - reportedDoiList.startTime;
+  runningDoiList = {
+    dois: reportedDoiList.dois, currentIndex: reportedDoiList.finishedCount, startTime: Date.now() - stoppedListDuration,
+  };
+  self.reportStatus(`Continuing after ${runningDoiList.currentIndex} of ${countDois(runningDoiList.dois.length)}`);
+  recordDoiListState(DOI_LIST_BUSY_STATE);
+  return startCurrentListDoi();
+}
+
+// a PDF of the list downloaded by hand after the list has ended adds the time until then to the list's time
+function extendDoiListTime(doi) {
+  if (isDoiOfEndedList(doi)) {
+    reportedDoiList.endTime = Date.now();
+  }
+}
+
+function isDoiOfEndedList(doi) {
+  return reportedDoiList !== null && reportedDoiList.listState !== DOI_LIST_BUSY_STATE
+    && reportedDoiList.dois.includes(doi);
+}
+
+// summarizeDoiList is an entry point function
+// a PDF downloaded by hand later also counts for its DOI in the list
+function summarizeDoiList() {
+  if (reportedDoiList !== null) {
+    const finishedDois = reportedDoiList.dois.slice(0, reportedDoiList.finishedCount);
+    return {
+      doiCount: reportedDoiList.dois.length,
+      finishedCount: reportedDoiList.finishedCount,
+      pdfCount: self.countDoisWithSavedPdf(finishedDois),
+      listState: reportedDoiList.listState,
+      startTime: reportedDoiList.startTime,
+      endTime: reportedDoiList.endTime,
+    };
+  } else {
+    return null;
   }
 }
 
@@ -312,7 +385,8 @@ async function startDoiList(listedDois) {
 // the status tab comes to the front for the list, not for each of its DOIs
 function startUniqueDois(uniqueDois, invalidDoiCount, duplicateCount) {
   self.reportStatus(describeDoiList(uniqueDois.length, invalidDoiCount, duplicateCount));
-  runningDoiList = { dois: uniqueDois, currentIndex: 0 };
+  runningDoiList = { dois: uniqueDois, currentIndex: 0, startTime: Date.now() };
+  recordDoiListState(DOI_LIST_BUSY_STATE);
   showStatusTable();
   return startCurrentListDoi();
 }
@@ -337,6 +411,7 @@ function stopDoiList() {
 function stopRunningDoiList() {
   clearTimeout(listPauseTimeoutId);
   self.reportStatus(`Stopped after ${runningDoiList.currentIndex} of ${countDois(runningDoiList.dois.length)}`);
+  recordDoiListState(DOI_LIST_STOPPED_STATE);
   runningDoiList = null;
   return finishJob(runningJobDoi, "stopped");
 }
@@ -360,7 +435,10 @@ function recordProgressStage(doi, pageNumber, stageName, stageStatus, stageResul
 
 // the status tab may be closed, so a missing receiver is ignored
 function sendProgressUpdate() {
-  browser.runtime.sendMessage({ type: PROGRESS_UPDATE_MESSAGE_TYPE, html: self.renderProgressTableHtml() }).catch(() => {});
+  const progressMessage = {
+    type: PROGRESS_UPDATE_MESSAGE_TYPE, html: self.renderProgressTableHtml(), doiList: summarizeDoiList(),
+  };
+  browser.runtime.sendMessage(progressMessage).catch(() => {});
 }
 
 function markPageLoadFailed(doi, doiUrl) {
@@ -761,6 +839,7 @@ function recordCompletedManualDownload(manualRow, downloadItem) {
   const fileName = readFileBasename(downloadItem.filename);
   self.reportStatus(`📥 PDF downloaded by hand for ${manualRow.doi}: ${fileName}`);
   self.recordSavedPdfPath(manualRow.doi, manualRow.pageNumber, downloadItem.filename);
+  extendDoiListTime(manualRow.doi);
   recordDownload(manualRow, `${self.STATUS_SUCCESS}: downloaded by hand`, fileName);
 }
 
@@ -1180,7 +1259,7 @@ const exportedBackgroundFunctions = {
   reportPdfDownloadFailure, sanitizeDoi, sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
   forgetAllManualTabs, forgetManualTab, noticeManualTabResponse, watchManualTab,
   watchTabOpenedFromManualTab, saveProgressCsv, changeAttachmentToInline, isPageResponse, finishJob, stopJobTimeLimit,
-  startDoiList, stopDoiList, readDownloadFolder, chooseDownloadFolder, makeDoiUrl,
+  startDoiList, stopDoiList, resumeDoiList, readDownloadFolder, chooseDownloadFolder, makeDoiUrl, summarizeDoiList,
 };
 
 /* istanbul ignore next */

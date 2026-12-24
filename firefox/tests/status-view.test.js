@@ -2,9 +2,11 @@ const { STATUS_SUCCESS, STATUS_NOT_FOUND } = require("../src/progress-table");
 const {
   STATUS_VIEW_PAGE, PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID, COUNT_ID_SUFFIX, NEW_ENTRIES_ID_SUFFIX, SCROLLED_CLASS,
   SCROLL_BOTTOM_TOLERANCE_PX, CSV_BUTTON_ID, REORGANIZE_BUTTON_ID, DOI_LIST_BUTTON_ID, DOI_LIST_FILE_INPUT_ID,
-  STOP_DOI_LIST_BUTTON_ID, DOWNLOAD_FOLDER_BUTTON_ID, DOWNLOAD_FOLDER_PROMPT_TEXT, ILLEGAL_FOLDER_NAME_TEXT,
+  STOP_DOI_LIST_BUTTON_ID, LIST_STOP_BUTTON_ID, CONTINUE_DOI_LIST_BUTTON_ID, LIST_CONTINUE_BUTTON_ID,
+  DOWNLOAD_FOLDER_BUTTON_ID, DOWNLOAD_FOLDER_PROMPT_TEXT,
+  ILLEGAL_FOLDER_NAME_TEXT,
   PROCESS_SINGLE_DOI_BUTTON_ID, DOI_PROMPT_TEXT, MISSING_DOI_TEXT,
-  SHOWN_PARTS_SELECT_ID,
+  SHOWN_PARTS_SELECT_ID, SHOW_DETAILS_BUTTON_ID, SIMPLE_VIEW_CLASS, SIMPLE_VIEW_CHOICE,
 } = require("../src/status-view");
 
 const DOI = "10.1000/example";
@@ -40,12 +42,17 @@ function createPaneHtml(scrollAreaId) {
 function setUpStatusPage() {
   document.body.innerHTML = `<button id="${CSV_BUTTON_ID}"></button><button id="${DOI_LIST_BUTTON_ID}"></button>` +
     `<button id="${REORGANIZE_BUTTON_ID}"></button>` +
-    `<button id="${STOP_DOI_LIST_BUTTON_ID}"></button><input type="file" id="${DOI_LIST_FILE_INPUT_ID}" hidden>` +
+    `<button id="${STOP_DOI_LIST_BUTTON_ID}"></button><button id="${LIST_STOP_BUTTON_ID}"></button>` +
+    `<button id="${CONTINUE_DOI_LIST_BUTTON_ID}"></button><button id="${LIST_CONTINUE_BUTTON_ID}"></button>` +
+    `<input type="file" id="${DOI_LIST_FILE_INPUT_ID}" hidden>` +
     `<button id="${DOWNLOAD_FOLDER_BUTTON_ID}"></button>` +
-    `<select id="${SHOWN_PARTS_SELECT_ID}"><option value="both" selected></option><option value="progress"></option>` +
-    `<option value="log"></option></select>` +
+    `<select id="${SHOWN_PARTS_SELECT_ID}"><option value="${SIMPLE_VIEW_CHOICE}"></option>` +
+    `<option value="both" selected></option><option value="progress"></option><option value="log"></option></select>` +
     `<button id="${PROCESS_SINGLE_DOI_BUTTON_ID}"></button>` +
+    `<button id="${SHOW_DETAILS_BUTTON_ID}"></button>` +
     createPaneHtml(PROGRESS_ELEMENT_ID) + createPaneHtml(LOG_ELEMENT_ID);
+  // status-view.html opens in the simple view
+  document.body.classList.add(SIMPLE_VIEW_CLASS);
 }
 
 function readFirstCell(tableHtml) {
@@ -576,6 +583,30 @@ describe("processing a DOI list", () => {
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "stop-doi-list" });
   });
 
+  test("asks the background to stop the list from the Stop button of the simple view", async () => {
+    document.getElementById(LIST_STOP_BUTTON_ID).click();
+    await waitForListRequest();
+    // watchDoiListButtons / requestDoiListStop
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "stop-doi-list" });
+  });
+
+  test.each([CONTINUE_DOI_LIST_BUTTON_ID, LIST_CONTINUE_BUTTON_ID])(
+    "asks the background to continue the stopped list from the Continue button %s", async (continueButtonId) => {
+      document.getElementById(continueButtonId).click();
+      await waitForListRequest();
+      // watchDoiListButtons / requestDoiListResume
+      expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "resume-doi-list" });
+    });
+
+  test("reports in the log when the list cannot be continued", async () => {
+    // watchDoiListButtons / requestDoiListResume
+    browser.runtime.sendMessage.mockRejectedValue(new Error("no receiver"));
+    document.getElementById(LIST_CONTINUE_BUTTON_ID).click();
+    await waitForListRequest();
+    // watchDoiListButtons / requestDoiListResume / appendLogLine
+    expect(findLogArea().textContent).toBe("Could not continue the DOI list.");
+  });
+
   test("reports in the log when the list cannot be stopped", async () => {
     // watchDoiListButtons / requestDoiListStop
     browser.runtime.sendMessage.mockRejectedValue(new Error("no receiver"));
@@ -702,6 +733,61 @@ describe("choosing the shown parts", () => {
     chooseShownParts("progress");
     // showChosenParts / showOrHidePart / jumpToBottom
     expect(findProgressArea().scrollTop).toBe(TOP_POSITION);
+  });
+});
+
+describe("switching between the simple view and the details", () => {
+  function clickShowDetails() {
+    document.getElementById(SHOW_DETAILS_BUTTON_ID).click();
+  }
+
+  // jsdom does not open the list, so the change event that Firefox sends after a choice is sent by hand
+  function chooseShownParts(shownPartsChoice) {
+    const shownPartsSelect = document.getElementById(SHOWN_PARTS_SELECT_ID);
+    shownPartsSelect.value = shownPartsChoice;
+    shownPartsSelect.dispatchEvent(new Event("change"));
+  }
+
+  function showsSimpleView() {
+    return document.body.classList.contains(SIMPLE_VIEW_CLASS);
+  }
+
+  beforeEach(async () => {
+    setUpStatusPage();
+    await statusView.initStatusView();
+  });
+
+  test("shows the details with the table and the log", () => {
+    clickShowDetails();
+    // watchShownPartsChoice / showDetails
+    expect(showsSimpleView()).toBe(false);
+    expect(document.getElementById(SHOWN_PARTS_SELECT_ID).value).toBe("both");
+  });
+
+  test("shows the simple view again when it is chosen in the Show list", () => {
+    clickShowDetails();
+    chooseShownParts(SIMPLE_VIEW_CHOICE);
+    // watchShownPartsChoice / applyShownPartsChoice
+    expect(showsSimpleView()).toBe(true);
+  });
+
+  test("brings back the parts that were shown before the simple view", () => {
+    clickShowDetails();
+    chooseShownParts("log");
+    chooseShownParts(SIMPLE_VIEW_CHOICE);
+    clickShowDetails();
+    // watchShownPartsChoice / showDetails
+    expect(document.getElementById(SHOWN_PARTS_SELECT_ID).value).toBe("log");
+    expect(findProgressArea().closest(".pane").hidden).toBe(true);
+  });
+
+  test("shows the table and the log at their newest entries", () => {
+    setScrollPosition(findProgressArea(), TOP_POSITION);
+    setScrollPosition(findLogArea(), TOP_POSITION);
+    clickShowDetails();
+    // showDetails / jumpToNewestEntries / jumpToBottom
+    expect(findProgressArea().scrollTop).toBe(BOTTOM_POSITION);
+    expect(findLogArea().scrollTop).toBe(BOTTOM_POSITION);
   });
 });
 

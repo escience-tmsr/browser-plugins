@@ -1,5 +1,7 @@
-const { EMPTY_TAB_URL } = require("../src/status-view");
-global.EMPTY_TAB_URL = EMPTY_TAB_URL;
+const {
+  EMPTY_TAB_URL, DOI_LIST_BUSY_STATE, DOI_LIST_FINISHED_STATE, DOI_LIST_STOPPED_STATE,
+} = require("../src/status-view");
+Object.assign(global, { EMPTY_TAB_URL, DOI_LIST_BUSY_STATE, DOI_LIST_FINISHED_STATE, DOI_LIST_STOPPED_STATE });
 const {
   CAPTURE_TIMEOUT_MS, PAGE_LOAD_TIMEOUT_MS, PAGE_LOAD_PENDING_REASON, OBJECT_URL_LIFETIME_MS, SESSION_FOLDER_NAME,
   createSessionFolderName, saveProgressCsv, changeAttachmentToInline, isPageResponse, finishJob, stopJobTimeLimit,
@@ -7,7 +9,8 @@ const {
   armCapture, armCaptureAndNavigate, armCaptureOnly, checkBackgroundRequest, checkPageRequest, isAttachmentResponse, isCapturingPdfInTab,
   isPaywallUrl, isPdfResponse, makePdfFilename, processDownloadChange, processIncomingPdfData, recordCapture,
   recordCaptureFailure, recordContentProgress, recordDownload, replaceUnsafeFilenameCharacters, reportPdfDownloadFailure,
-  recordArrivingPdf, sanitizeDoi, sendProgressUpdate, startJob, startPageLoadWatch, storeDetailsInSessionData,
+  recordArrivingPdf, sanitizeDoi, summarizeDoiList, resumeDoiList, sendProgressUpdate, startJob, startPageLoadWatch,
+  storeDetailsInSessionData,
   forgetAllManualTabs, forgetManualTab, noticeManualTabResponse, watchManualTab,
   watchTabOpenedFromManualTab, makeDoiUrl,
 } = require("../src/background.functions");
@@ -45,6 +48,8 @@ function mockOtherBackgroundScripts() {
     ...STATUS_CONSTANTS,
     ...STAGE_CONSTANTS,
     openOrFocusStatusTab: jest.fn().mockResolvedValue({}),
+    // summarizeDoiList: none of the list's DOIs has a saved PDF
+    countDoisWithSavedPdf: jest.fn().mockReturnValue(0),
     // the DOI's last row in the progress table is its first page
     findLastPageNumber: jest.fn().mockReturnValue(1),
     // startOrSkipDoi / requestDoiMetadata
@@ -97,6 +102,7 @@ function resetBackgroundState() {
   global.runningJobDoi = null;
   global.jobTimeLimitId = null;
   global.runningDoiList = null;
+  global.reportedDoiList = null;
   global.listPauseTimeoutId = null;
   global.manualPdfCopies = new Map();
   global.repeatedManualPdfUrls = new Set();
@@ -123,10 +129,13 @@ function expectPdfDownloadFailureReported(failureReasonPattern) {
   expect(self.reportStatus).toHaveBeenCalledWith(expect.stringMatching(`^❌ PDF download failed: ${failureReasonPattern}`), true);
 }
 
-// recordProgressStage / sendProgressUpdate shows the table, whose DOI cells are green only after recordSavedPdfPath
+// recordProgressStage records the download stage and sends the table, whose DOI cells are green only after
+// recordSavedPdfPath
 function expectSavedPdfBeforeProgressUpdate() {
   const savedPdfCallOrder = self.recordSavedPdfPath.mock.invocationCallOrder[0];
-  expect(savedPdfCallOrder).toBeLessThan(browser.runtime.sendMessage.mock.invocationCallOrder[0]);
+  const downloadStageCallIndex = self.recordStage.mock.calls
+    .findIndex(([, , stageName]) => stageName === STAGE_PDF_DOWNLOAD);
+  expect(savedPdfCallOrder).toBeLessThan(self.recordStage.mock.invocationCallOrder[downloadStageCallIndex]);
 }
 
 function countReportedErrors() {
@@ -317,7 +326,9 @@ describe("startPageLoadWatch", () => {
 describe("sendProgressUpdate", () => {
   test("sends the current table to the status tab", () => {
     sendProgressUpdate();
-    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "progress-update", html: PROGRESS_TABLE_HTML });
+    // summarizeDoiList: no list was started
+    expect(browser.runtime.sendMessage)
+      .toHaveBeenCalledWith({ type: "progress-update", html: PROGRESS_TABLE_HTML, doiList: null });
   });
 
   test("ignores a missing status tab", () => {
@@ -1099,6 +1110,103 @@ describe("a list of DOIs", () => {
     await stopDoiList();
     expect(self.reportStatus).not.toHaveBeenCalled();
   });
+
+  describe("its summary for the simple view", () => {
+    const LIST_START_TIME = 1_000_000;
+    const LIST_DURATION_MS = 65_000;
+
+    beforeEach(() => {
+      jest.setSystemTime(LIST_START_TIME);
+    });
+
+    test("is empty before a list has started", () => {
+      expect(summarizeDoiList()).toBeNull();
+    });
+
+    test("is busy with the first DOI at the start, without an end time, and is sent to the status tab", async () => {
+      await startDoiList([FIRST_DOI, SECOND_DOI]);
+      const startSummary = {
+        doiCount: 2, finishedCount: 0, pdfCount: 0, listState: DOI_LIST_BUSY_STATE,
+        startTime: LIST_START_TIME, endTime: null,
+      };
+      expect(summarizeDoiList()).toEqual(startSummary);
+      // startUniqueDois / recordDoiListState / sendProgressUpdate
+      expect(browser.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ doiList: startSummary }));
+    });
+
+    test("counts the finished DOIs and those of them with a saved PDF", async () => {
+      self.countDoisWithSavedPdf.mockReturnValue(1);
+      await startDoiList([FIRST_DOI, SECOND_DOI]);
+      await finishJob(FIRST_DOI, "PDF saved");
+      expect(summarizeDoiList()).toEqual(
+        expect.objectContaining({ doiCount: 2, finishedCount: 1, pdfCount: 1, listState: DOI_LIST_BUSY_STATE }));
+      // summarizeDoiList: only the finished DOIs are counted
+      expect(self.countDoisWithSavedPdf).toHaveBeenLastCalledWith([FIRST_DOI]);
+    });
+
+    test("is finished after the last DOI, with its end time, and stays so after the list has ended", async () => {
+      await startDoiList([FIRST_DOI]);
+      jest.setSystemTime(LIST_START_TIME + LIST_DURATION_MS);
+      await finishJob(FIRST_DOI, "PDF saved");
+      // continueDoiList / startNextListDoi / recordDoiListState / chooseListEndTime
+      expect(summarizeDoiList()).toEqual(expect.objectContaining({
+        finishedCount: 1, listState: DOI_LIST_FINISHED_STATE, startTime: LIST_START_TIME,
+        endTime: LIST_START_TIME + LIST_DURATION_MS,
+      }));
+      expect(global.runningDoiList).toBeNull();
+    });
+
+    test("is busy again after Continue, with the time of the stop and without the pause", async () => {
+      await startDoiList([FIRST_DOI, SECOND_DOI]);
+      await finishJob(FIRST_DOI, "PDF saved");
+      jest.setSystemTime(LIST_START_TIME + LIST_DURATION_MS);
+      await stopDoiList();
+      const PAUSE_MS = 600_000;
+      jest.setSystemTime(LIST_START_TIME + LIST_DURATION_MS + PAUSE_MS);
+      await resumeDoiList();
+      // resumeDoiList / resumeStoppedDoiList / recordDoiListState
+      expect(summarizeDoiList()).toEqual(expect.objectContaining({
+        finishedCount: 1, listState: DOI_LIST_BUSY_STATE, startTime: LIST_START_TIME + PAUSE_MS, endTime: null,
+      }));
+    });
+
+    test("continues with the DOI that was stopped", async () => {
+      await startDoiList([FIRST_DOI, SECOND_DOI]);
+      await finishJob(FIRST_DOI, "PDF saved");
+      jest.advanceTimersByTime(LIST_PAUSE_MS);
+      await waitForPromises();
+      await stopDoiList();
+      self.reportStatus.mockClear();
+      await resumeDoiList();
+      await waitForPromises();
+      // resumeStoppedDoiList
+      expect(self.reportStatus).toHaveBeenCalledWith("Continuing after 1 of 2 DOIs");
+      // resumeStoppedDoiList / startCurrentListDoi
+      expect(self.reportStatus).toHaveBeenCalledWith(`DOI 2 of 2: ${SECOND_DOI}`);
+      expect(global.runningJobDoi).toBe(SECOND_DOI);
+    });
+
+    test("does nothing for a list that was not stopped", async () => {
+      await startDoiList([FIRST_DOI]);
+      await finishJob(FIRST_DOI, "PDF saved");
+      self.reportStatus.mockClear();
+      await resumeDoiList();
+      // resumeDoiList
+      expect(self.reportStatus).not.toHaveBeenCalled();
+      expect(global.runningDoiList).toBeNull();
+    });
+
+    test("is stopped after a stop, with the DOIs finished until then and its end time", async () => {
+      await startDoiList([FIRST_DOI, SECOND_DOI]);
+      await finishJob(FIRST_DOI, "PDF saved");
+      jest.setSystemTime(LIST_START_TIME + LIST_DURATION_MS);
+      await stopDoiList();
+      // stopRunningDoiList / recordDoiListState / chooseListEndTime
+      expect(summarizeDoiList()).toEqual(expect.objectContaining({
+        doiCount: 2, finishedCount: 1, listState: DOI_LIST_STOPPED_STATE, endTime: LIST_START_TIME + LIST_DURATION_MS,
+      }));
+    });
+  });
 });
 
 describe("skipping a DOI whose PDF is saved already", () => {
@@ -1569,6 +1677,48 @@ describe("processDownloadChange", () => {
     expect(global.captureSession).toBe(armedSession);
   });
 
+  describe("the time of an ended list", () => {
+    const LIST_END_TIME = 2_000_000;
+    const DOWNLOAD_TIME = 2_500_000;
+
+    function setReportedDoiList(listState, listDois) {
+      global.reportedDoiList = {
+        dois: listDois, finishedCount: 1, listState, startTime: 1_000_000, endTime: LIST_END_TIME,
+      };
+    }
+
+    beforeEach(() => {
+      global.manualPdfCopies.set(PDF_URL, createManualTab());
+      jest.spyOn(Date, "now").mockReturnValue(DOWNLOAD_TIME);
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    test("is extended by a PDF of the list downloaded by hand", async () => {
+      setReportedDoiList(DOI_LIST_FINISHED_STATE, [DOI]);
+      await processDownloadChange(stateChange("complete"));
+      // recordFinishedDownload / recordManualDownloadOutcome / recordCompletedManualDownload / extendDoiListTime
+      expect(global.reportedDoiList.endTime).toBe(DOWNLOAD_TIME);
+    });
+
+    test("is not extended by a PDF of another DOI", async () => {
+      setReportedDoiList(DOI_LIST_STOPPED_STATE, ["10.1234/other"]);
+      await processDownloadChange(stateChange("complete"));
+      // recordCompletedManualDownload / extendDoiListTime / isDoiOfEndedList
+      expect(global.reportedDoiList.endTime).toBe(LIST_END_TIME);
+    });
+
+    test("is not given an end by a PDF downloaded by hand while the list is busy", async () => {
+      setReportedDoiList(DOI_LIST_BUSY_STATE, [DOI]);
+      global.reportedDoiList.endTime = null;
+      await processDownloadChange(stateChange("complete"));
+      // recordCompletedManualDownload / extendDoiListTime / isDoiOfEndedList
+      expect(global.reportedDoiList.endTime).toBeNull();
+    });
+  });
+
   test("records an interrupted copy of a PDF found by hand as failed", async () => {
     global.manualPdfCopies.set(PDF_URL, createManualTab());
     // copyManualPdf / recordViewedManualPdf: the PDF was viewed by hand
@@ -1843,7 +1993,8 @@ describe("the metadata of a DOI", () => {
     // finishJob / requestDoiMetadata / recordMetadataResult
     expect(self.recordDoiMetadata).toHaveBeenCalledWith(DOI, PAPER_METADATA);
     // finishJob / requestDoiMetadata / recordMetadataResult / sendProgressUpdate
-    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "progress-update", html: PROGRESS_TABLE_HTML });
+    expect(browser.runtime.sendMessage)
+      .toHaveBeenCalledWith(expect.objectContaining({ type: "progress-update", html: PROGRESS_TABLE_HTML }));
   });
 
   test("are fetched for a DOI that is skipped because its PDF is saved already", async () => {
@@ -1896,7 +2047,8 @@ describe("watching tabs opened from the table", () => {
       await watchManualTab(TAB_ID, DOI, "1", CLICKED_URL);
       expect(self.recordClickedLink).toHaveBeenCalledWith(CLICKED_URL);
       // sendProgressUpdate
-      expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: "progress-update", html: PROGRESS_TABLE_HTML });
+      expect(browser.runtime.sendMessage)
+        .toHaveBeenCalledWith({ type: "progress-update", html: PROGRESS_TABLE_HTML, doiList: null });
     });
 
     test("numbers the row of PDFs found by hand after the DOI's last row", async () => {

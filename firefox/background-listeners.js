@@ -3,7 +3,8 @@ const RECORD_PROGRESS_MESSAGE_TYPE = "record-progress";
 const TAB_ID_REQUEST_MESSAGE_TYPE = "what-is-my-tabid";
 // STATUS_MESSAGE_TYPE defined in src/status-report.js, and WATCH_MANUAL_TAB_MESSAGE_TYPE,
 // SAVE_PROGRESS_CSV_MESSAGE_TYPE, START_JOB_MESSAGE_TYPE, START_DOI_LIST_MESSAGE_TYPE, STOP_DOI_LIST_MESSAGE_TYPE,
-// GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, SET_DOWNLOAD_FOLDER_MESSAGE_TYPE and REORGANIZE_PROGRESS_MESSAGE_TYPE
+// RESUME_DOI_LIST_MESSAGE_TYPE, GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, SET_DOWNLOAD_FOLDER_MESSAGE_TYPE and
+// REORGANIZE_PROGRESS_MESSAGE_TYPE
 // in src/status-view.js, all loaded via manifest.json
 const UNREPORTED_MESSAGE_TYPES = new Set([
   STATUS_MESSAGE_TYPE, GET_PROGRESS_MESSAGE_TYPE, RECORD_PROGRESS_MESSAGE_TYPE, TAB_ID_REQUEST_MESSAGE_TYPE,
@@ -23,6 +24,7 @@ const MESSAGE_HANDLERS = new Map([
   [SAVE_PROGRESS_CSV_MESSAGE_TYPE, handleSaveProgressCsvMessage],
   [START_DOI_LIST_MESSAGE_TYPE, handleStartDoiListMessage],
   [STOP_DOI_LIST_MESSAGE_TYPE, handleStopDoiListMessage],
+  [RESUME_DOI_LIST_MESSAGE_TYPE, handleResumeDoiListMessage],
   [GET_DOWNLOAD_FOLDER_MESSAGE_TYPE, handleGetDownloadFolderMessage],
   [SET_DOWNLOAD_FOLDER_MESSAGE_TYPE, handleSetDownloadFolderMessage],
   [REORGANIZE_PROGRESS_MESSAGE_TYPE, handleReorganizeProgressMessage],
@@ -42,6 +44,7 @@ let pageLoadTimeoutId = null;
 let runningJobDoi = null;
 let jobTimeLimitId = null;
 let runningDoiList = null;
+let reportedDoiList = null;
 let listPauseTimeoutId = null;
 const manualPdfCopies = new Map();
 const repeatedManualPdfUrls = new Set();
@@ -120,7 +123,7 @@ function handleStatusMessage(message) {
 }
 
 function handleGetProgressMessage() {
-  return Promise.resolve({ html: self.renderProgressTableHtml() });
+  return Promise.resolve({ html: self.renderProgressTableHtml(), doiList: self.summarizeDoiList() });
 }
 
 function handleRecordProgressMessage(message) {
@@ -164,6 +167,10 @@ function handleStartDoiListMessage(message) {
 
 function handleStopDoiListMessage() {
   return self.stopDoiList();
+}
+
+function handleResumeDoiListMessage() {
+  return self.resumeDoiList();
 }
 
 // only the status tab asks, so the reorganized table goes back with the answer

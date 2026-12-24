@@ -47,20 +47,41 @@
       .status-skipped { background: #eeeeee; }
       .status-pending { background: #e8f0fe; }
       #log { font-family: monospace; font-size: 12px; padding: 0 8px 8px; white-space: pre-wrap; }
+      /* The simple view shows the list's status and counts instead of the table and the log (see status-view.js). */
+      .simple-view .details-only { display: none; }
+      body:not(.simple-view) .simple-only { display: none; }
+      .list-summary { margin: 16px 8px; font-size: 15px; }
+      .list-status-line { display: flex; align-items: center; gap: 12px; }
+      #list-status { font-weight: bold; }
+      .list-status-line button { padding: 1px 8px; font-size: 12px; cursor: pointer; }
+      .title-note { font-size: 13px; font-weight: normal; }
+      body[data-list-state="busy"] #list-status { color: #1a5fb4; }
+      body[data-list-state="finished"] #list-status { color: #26a269; }
+      body[data-list-state="stopped"] #list-status { color: #77767b; }
+      /* Stop shows only while a DOI or a list is being processed, Continue only after a stop (see simple-view.js). */
+      body:not([data-list-state="busy"]) .stop-button { display: none; }
+      body:not([data-list-state="stopped"]) .continue-button { display: none; }
     </style>
   </head>
-  <body>
-    <h1>TMSR DOI Downloader</h1>
+  <body class="simple-view">
+    <h1>TMSR DOI Downloader
+      <span class="title-note">(<a href="https://github.com/escience-tmsr/browser-plugins/blob/main/README.md"
+        target="_blank" rel="noopener noreferrer">instructions</a>)</span></h1>
     <div class="controls">
-      <button type="button" id="process-single-doi" title="Enter a DOI and process it">Process single DOI</button>
+      <button type="button" id="process-single-doi" class="details-only"
+              title="Enter a DOI and process it">Process single DOI</button>
       <button type="button" id="doi-list"
               title="Process the DOIs of a text file with one DOI per line">Process DOI list</button>
-      <button type="button" id="stop-doi-list" title="Stop processing the DOIs">Stop</button>
-      <button type="button" id="reorganize-progress"
+      <button type="button" id="stop-doi-list" class="stop-button details-only"
+              title="Stop processing the DOIs">Stop</button>
+      <button type="button" id="continue-doi-list" class="continue-button details-only"
+              title="Continue the stopped list with the DOI that was stopped">Continue</button>
+      <button type="button" id="reorganize-progress" class="details-only"
               title="Put each DOI's rows together, with the DOIs without a saved PDF at the bottom">Reorganize table</button>
       <!-- Firefox would otherwise restore the previous choice on a reload, while both parts are shown -->
-      <label>Show:
+      <label class="details-only">Show:
         <select id="shown-parts" autocomplete="off">
+          <option value="simple">Simple view</option>
           <option value="both" selected>Progress and log</option>
           <option value="progress">Progress only</option>
           <option value="log">Log only</option>
@@ -70,10 +91,21 @@
               title="Where the PDFs and the CSV are saved; click to change the folder">📁 Downloads/</button>
       <button type="button" id="progress-csv"
               title="The DOIs and the full paths of their saved PDFs, as a CSV file">Download Progress CSV</button>
+      <button type="button" id="show-details" class="simple-only"
+              title="Show the progress table and the log">Show details</button>
       <input type="file" id="doi-list-file" accept=".txt,text/plain" hidden>
     </div>
 
-    <section class="pane">
+    <section class="simple-only list-summary">
+      <div class="list-status-line">
+        <span id="list-status">Choose a DOI list to start</span>
+        <button type="button" id="list-stop" class="stop-button" title="Stop processing the DOIs">Stop</button>
+        <button type="button" id="list-continue" class="continue-button"
+                title="Continue the stopped list with the DOI that was stopped">Continue</button>
+      </div>
+    </section>
+
+    <section class="pane details-only">
       <h2>Progress <span class="count" id="progress-count"></span></h2>
       <div class="scroll-box">
         <div class="scroll" id="progress"></div>
@@ -81,7 +113,7 @@
       </div>
     </section>
 
-    <section class="pane">
+    <section class="pane details-only">
       <h2>Log <span class="count" id="log-count"></span></h2>
       <div class="scroll-box">
         <div class="scroll" id="log"></div>
@@ -90,5 +122,6 @@
     </section>
 
     <script src="src/status-view.js"></script>
+    <script src="src/simple-view.js"></script>
   </body>
 </html>

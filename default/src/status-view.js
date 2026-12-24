@@ -40,9 +40,13 @@ const SHOWN_PARTS_CHOICES = {
   [PROGRESS_ELEMENT_ID]: [PROGRESS_ELEMENT_ID],
   [LOG_ELEMENT_ID]: [LOG_ELEMENT_ID],
 };
+// the class that progress-table.js gives the DOI cells of a DOI with a saved PDF
+const DOI_WITH_PDF_CLASS = "status-success";
 const ENTRY_KINDS = {
-  [PROGRESS_ELEMENT_ID]: { singularName: "row", pluralName: "rows", countEntries: countTableBodyRows },
-  [LOG_ELEMENT_ID]: { singularName: "line", pluralName: "lines", countEntries: countLogLines },
+  [PROGRESS_ELEMENT_ID]: {
+    singularName: "row", pluralName: "rows", countEntries: countTableBodyRows, listOtherCounts: listDoiCounts,
+  },
+  [LOG_ELEMENT_ID]: { singularName: "line", pluralName: "lines", countEntries: countLogLines, listOtherCounts: () => [] },
 };
 
 const seenEntryCounts = { [PROGRESS_ELEMENT_ID]: 0, [LOG_ELEMENT_ID]: 0 };
@@ -123,7 +127,9 @@ function refreshIndicators(scrollArea) {
 }
 
 function setHeadingText(scrollArea) {
-  findHeadingCountElement(scrollArea).textContent = `(${formatEntriesLabel(scrollArea, countEntries(scrollArea))})`;
+  const entriesLabel = formatEntriesLabel(scrollArea, countEntries(scrollArea));
+  const headingCounts = [entriesLabel, ...getEntryKind(scrollArea).listOtherCounts(scrollArea)];
+  findHeadingCountElement(scrollArea).textContent = `(${headingCounts.join(", ")})`;
 }
 
 function findHeadingCountElement(scrollArea) {
@@ -149,6 +155,21 @@ function countEntries(scrollArea) {
 
 function countTableBodyRows(progressArea) {
   return progressArea.querySelectorAll("tbody tr").length;
+}
+
+// a DOI with more than one row, or with more than one saved PDF, counts once
+function listDoiCounts(progressArea) {
+  const doiCells = [...progressArea.querySelectorAll("tbody tr")].map((tableRow) => tableRow.cells[0]);
+  const doiCellsWithPdf = doiCells.filter((doiCell) => doiCell.classList.contains(DOI_WITH_PDF_CLASS));
+  return [formatDoiCount(countDistinctTexts(doiCells)), `${countDistinctTexts(doiCellsWithPdf)} with PDF`];
+}
+
+function formatDoiCount(doiCount) {
+  return `${doiCount} ${doiCount === 1 ? "DOI" : "DOIs"}`;
+}
+
+function countDistinctTexts(tableCells) {
+  return new Set(tableCells.map((tableCell) => tableCell.textContent)).size;
 }
 
 function countLogLines(logArea) {
@@ -274,8 +295,19 @@ function requestProgressCsvSave() {
 
 function requestProgressReorganization() {
   return browser.runtime.sendMessage({ type: REORGANIZE_PROGRESS_MESSAGE_TYPE })
-    .then(showReceivedProgressTable)
+    .then(showReorganizedProgressTable)
     .catch(() => appendLogLine("Could not reorganize the progress table."));
+}
+
+// the unseen rows have moved up among the other rows, so the button would no longer point at them
+function showReorganizedProgressTable(progressResponse) {
+  showReceivedProgressTable(progressResponse);
+  forgetUnseenEntries(findScrollArea(PROGRESS_ELEMENT_ID));
+}
+
+function forgetUnseenEntries(scrollArea) {
+  markEntriesAsSeen(scrollArea);
+  updateNewEntriesButton(scrollArea);
 }
 
 function watchDoiField(doiInput) {

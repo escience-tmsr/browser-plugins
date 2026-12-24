@@ -371,8 +371,8 @@ describe("renderProgressTableHtml", () => {
     expect(tableHtml).toContain("<thead>");
     expect(tableHtml).toContain("<tbody></tbody>");
     expect(tableHtml).toContain(
-      "<thead><tr><th>DOI</th><th>page #</th><th>publisher page</th><th>pdf link</th>" +
-      "<th>pdf capture</th><th>pdf download</th></tr></thead>");
+      "<thead><tr><th>DOI</th><th>attempt #</th><th>publisher page access</th><th>pdf link search</th>" +
+      "<th>pdf download start</th><th>pdf download finish</th></tr></thead>");
   });
 
   test("renders one row per recorded (doi, page) pair", () => {

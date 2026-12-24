@@ -21,14 +21,14 @@ const STAGE_PDF_CAPTURE = "pdfCapture";
 const STAGE_PDF_DOWNLOAD = "pdfDownload";
 
 const STAGE_COLUMN_NAMES = {
-  [STAGE_PUBLISHER_PAGE]: "publisher page",
-  [STAGE_PDF_LINK]: "pdf link",
-  [STAGE_PDF_CAPTURE]: "pdf capture",
-  [STAGE_PDF_DOWNLOAD]: "pdf download",
+  [STAGE_PUBLISHER_PAGE]: "publisher page access",
+  [STAGE_PDF_LINK]: "pdf link search",
+  [STAGE_PDF_CAPTURE]: "pdf download start",
+  [STAGE_PDF_DOWNLOAD]: "pdf download finish",
 };
 const STAGE_NAMES = Object.keys(STAGE_COLUMN_NAMES);
 
-const COLUMN_NAMES = ["DOI", "page #", ...Object.values(STAGE_COLUMN_NAMES)];
+const COLUMN_NAMES = ["DOI", "attempt #", ...Object.values(STAGE_COLUMN_NAMES)];
 const STATUS_RESULT_SEPARATOR = ": ";
 const STATUS_WITH_EXPLANATION_PATTERN = /^([A-Z_]+): (.+)$/s;
 const STAGE_SUMMARY_CLASS = "stage-summary";

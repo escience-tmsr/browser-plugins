@@ -14,6 +14,8 @@ const PDF_URL = "https://publisher.example/article.pdf";
 const RESPONSE_DETAILS = { tabId: SENDER_TAB_ID, url: PDF_URL };
 const TIMEOUT_ID = 42;
 const PAGE_NUMBER = 2;
+const PAGE_REQUESTS_FILTER = { urls: ["<all_urls>"], types: ["main_frame"] };
+const REQUEST_LISTENER_OPTIONS = ["blocking"];
 const ALL_RESPONSES_FILTER = { urls: ["<all_urls>"] };
 const RESPONSE_LISTENER_OPTIONS = ["blocking", "responseHeaders"];
 
@@ -21,12 +23,13 @@ function mockBackgroundEnvironment() {
   global.browser = {
     downloads: { onChanged: { addListener: jest.fn() } },
     runtime: { onMessage: { addListener: jest.fn() } },
-    webRequest: { onHeadersReceived: { addListener: jest.fn() } },
+    webRequest: { onBeforeRequest: { addListener: jest.fn() }, onHeadersReceived: { addListener: jest.fn() } },
   };
   Object.assign(self, {
     STATUS_SUCCESS: "success",
     armCaptureAndNavigate: jest.fn().mockResolvedValue(undefined),
     armCaptureOnly: jest.fn().mockResolvedValue(true),
+    checkPageRequest: jest.fn().mockResolvedValue({}),
     isAttachmentResponse: jest.fn().mockReturnValue(false),
     isCapturingPdfInTab: jest.fn().mockReturnValue(true),
     isPdfResponse: jest.fn().mockReturnValue(true),
@@ -62,6 +65,8 @@ describe("registerBackgroundListeners", () => {
     registerBackgroundListeners();
     expect(browser.webRequest.onHeadersReceived.addListener)
       .toHaveBeenCalledWith(handleResponseHeaders, ALL_RESPONSES_FILTER, RESPONSE_LISTENER_OPTIONS);
+    expect(browser.webRequest.onBeforeRequest.addListener)
+      .toHaveBeenCalledWith(self.checkPageRequest, PAGE_REQUESTS_FILTER, REQUEST_LISTENER_OPTIONS);
     expect(browser.downloads.onChanged.addListener).toHaveBeenCalledWith(self.processDownloadChange);
     expect(browser.runtime.onMessage.addListener).toHaveBeenCalledWith(handleMessage);
   });

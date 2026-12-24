@@ -20,6 +20,8 @@ const MESSAGE_HANDLERS = new Map([
   [CAPTURE_LINK_MESSAGE_TYPE, handleCaptureLinkMessage],
 ]);
 
+const PAGE_REQUESTS_FILTER = { urls: ["<all_urls>"], types: ["main_frame"] };
+const REQUEST_LISTENER_OPTIONS = ["blocking"];
 const ALL_RESPONSES_FILTER = { urls: ["<all_urls>"] };
 const RESPONSE_LISTENER_OPTIONS = ["blocking", "responseHeaders"];
 
@@ -32,6 +34,7 @@ let pageLoadTimeoutId = null;
 function registerBackgroundListeners() {
   browser.webRequest.onHeadersReceived.addListener(handleResponseHeaders, ALL_RESPONSES_FILTER, RESPONSE_LISTENER_OPTIONS);
   // function calls preceded by self involve functions defined elsewhere
+  browser.webRequest.onBeforeRequest.addListener(self.checkPageRequest, PAGE_REQUESTS_FILTER, REQUEST_LISTENER_OPTIONS);
   browser.downloads.onChanged.addListener(self.processDownloadChange);
   browser.runtime.onMessage.addListener(handleMessage);
 }

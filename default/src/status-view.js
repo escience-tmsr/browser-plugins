@@ -1,77 +1,113 @@
-// The dedicated status tab (status-view.html): a live progress table plus a running
-// log of the one-line status messages the popup shows.
-//
-// The popup closes as soon as the tracked tab gets focus, so the table lives in its own
-// extension tab instead, opened once and reused (see docs/visualize_progress_plan.md,
-// section 1). This file is also loaded by the popup, which only uses
-// openOrFocusStatusTab(): the listeners are registered only on the status page itself.
-
+// this file is loaded by the status page, the popup and the background scripts,
+// but only the status page shows the progress table and the log
 const STATUS_VIEW_PAGE = "status-view.html";
 const PROGRESS_ELEMENT_ID = "progress";
 const LOG_ELEMENT_ID = "log";
-// How close to the bottom (in pixels) still counts as "at the bottom", to allow for
-// fractional scroll positions.
-const SCROLL_BOTTOM_TOLERANCE_PX = 5;
-// Each scrolling area (id PROGRESS_ELEMENT_ID or LOG_ELEMENT_ID) has a count in its
-// heading (id + COUNT_ID_SUFFIX) and a "new entries" button (id + NEW_ENTRIES_ID_SUFFIX);
-// its scroll box (the area's parent) gets SCROLLED_CLASS, which shows a shadow under the
-// heading, while the area is scrolled down.
 const COUNT_ID_SUFFIX = "-count";
 const NEW_ENTRIES_ID_SUFFIX = "-new";
 const SCROLLED_CLASS = "scrolled";
-
-// What the entries of each scrolling area are called, and how to count them.
+// allows for fractional scroll positions
+const SCROLL_BOTTOM_TOLERANCE_PX = 5;
+const PROGRESS_TABLE_MESSAGE_TYPE = "progress-update";
+const LOG_LINE_MESSAGE_TYPE = "status";
+const PROGRESS_REQUEST_MESSAGE_TYPE = "get-progress";
 const ENTRY_KINDS = {
-  [PROGRESS_ELEMENT_ID]: {
-    singularName: "row",
-    pluralName: "rows",
-    // Only the data rows: the heading row is in the table's thead.
-    countEntries: (scrollArea) => scrollArea.querySelectorAll("tbody tr").length,
-  },
-  [LOG_ELEMENT_ID]: {
-    singularName: "line",
-    pluralName: "lines",
-    countEntries: (scrollArea) => scrollArea.children.length,
-  },
+  [PROGRESS_ELEMENT_ID]: { singularName: "row", pluralName: "rows", countEntries: countTableBodyRows },
+  [LOG_ELEMENT_ID]: { singularName: "line", pluralName: "lines", countEntries: countLogLines },
 };
 
-// The number of entries each scrolling area had when the viewer last saw its bottom.
-// Entries beyond that number arrived while the viewer was scrolled up: they are unseen.
 const seenEntryCounts = { [PROGRESS_ELEMENT_ID]: 0, [LOG_ELEMENT_ID]: 0 };
 
+// openOrFocusStatusTab is an entry point function
 async function openOrFocusStatusTab() {
   const statusPageUrl = browser.runtime.getURL(STATUS_VIEW_PAGE);
-  const openTabs = await browser.tabs.query({});
-  const statusTab = openTabs.find((openTab) => openTab.url === statusPageUrl);
+  const statusTab = await findTabWithUrl(statusPageUrl);
   if (statusTab) {
-    await browser.windows.update(statusTab.windowId, { focused: true });
-    return browser.tabs.update(statusTab.id, { active: true });
+    return focusTab(statusTab);
+  } else {
+    return browser.tabs.create({ url: statusPageUrl });
   }
-  return browser.tabs.create({ url: statusPageUrl });
 }
 
-// Scroll position, in pixels, from the browser's layout of a scrolling area:
-// - clientHeight: the height of the visible part. Mostly constant.
-// - scrollTop: how far the content has been scrolled down, i.e. the height of the part
-//   above the visible part. It is 0 at the top and changes when the viewer scrolls.
-//   The code can also set it, to scroll the area itself (see scrollToBottom).
-// - scrollHeight: the height of all content. It grows when rows or lines are added.
-// So scrollHeight >= scrollTop + clientHeight, and the difference is hidden below.
+async function findTabWithUrl(tabUrl) {
+  const openTabs = await browser.tabs.query({});
+  return openTabs.find((openTab) => openTab.url === tabUrl);
+}
 
-function measureHiddenHeightBelow(scrollArea) {
-  return scrollArea.scrollHeight - scrollArea.scrollTop - scrollArea.clientHeight;
+async function focusTab(openTab) {
+  await browser.windows.update(openTab.windowId, { focused: true });
+  return browser.tabs.update(openTab.id, { active: true });
+}
+
+// handleStatusViewMessage is an entry point function
+function handleStatusViewMessage(statusViewMessage) {
+  if (statusViewMessage?.type === PROGRESS_TABLE_MESSAGE_TYPE) {
+    replaceProgressTable(statusViewMessage.html);
+  } else if (statusViewMessage?.type === LOG_LINE_MESSAGE_TYPE) {
+    appendLogLine(statusViewMessage.text);
+  }
+}
+
+function replaceProgressTable(tableHtml) {
+  const progressArea = findScrollArea(PROGRESS_ELEMENT_ID);
+  const tableNodes = parseHtmlNodes(tableHtml);
+  updateAndFollowBottom(progressArea, () => progressArea.replaceChildren(...tableNodes));
+}
+
+function findScrollArea(scrollAreaId) {
+  return document.getElementById(scrollAreaId);
+}
+
+function parseHtmlNodes(htmlText) {
+  return new DOMParser().parseFromString(htmlText, "text/html").body.childNodes;
+}
+
+// a viewer who has scrolled up keeps their position, and the new entries are counted on a button
+function updateAndFollowBottom(scrollArea, applyUpdate) {
+  const wasAtBottom = isScrolledToBottom(scrollArea);
+  applyUpdate();
+  if (wasAtBottom) {
+    scrollToBottom(scrollArea);
+  }
+  refreshIndicators(scrollArea);
 }
 
 function isScrolledToBottom(scrollArea) {
   return measureHiddenHeightBelow(scrollArea) <= SCROLL_BOTTOM_TOLERANCE_PX;
 }
 
-function isScrolledDownFromTop(scrollArea) {
-  return scrollArea.scrollTop > 0;
+function measureHiddenHeightBelow(scrollArea) {
+  return scrollArea.scrollHeight - scrollArea.scrollTop - scrollArea.clientHeight;
 }
 
 function scrollToBottom(scrollArea) {
   scrollArea.scrollTop = scrollArea.scrollHeight - scrollArea.clientHeight;
+}
+
+function refreshIndicators(scrollArea) {
+  setHeadingText(scrollArea);
+  updateScrolledShadow(scrollArea);
+  if (isScrolledToBottom(scrollArea)) {
+    markEntriesAsSeen(scrollArea);
+  }
+  updateNewEntriesButton(scrollArea);
+}
+
+function setHeadingText(scrollArea) {
+  findHeadingCountElement(scrollArea).textContent = `(${formatEntriesLabel(scrollArea, countEntries(scrollArea))})`;
+}
+
+function findHeadingCountElement(scrollArea) {
+  return document.getElementById(scrollArea.id + COUNT_ID_SUFFIX);
+}
+
+function formatEntriesLabel(scrollArea, entryCount, labelPrefix = "") {
+  return `${entryCount} ${labelPrefix}${chooseEntryName(scrollArea, entryCount)}`;
+}
+
+function chooseEntryName(scrollArea, entryCount) {
+  const entryKind = getEntryKind(scrollArea);
+  return entryCount === 1 ? entryKind.singularName : entryKind.pluralName;
 }
 
 function getEntryKind(scrollArea) {
@@ -82,77 +118,68 @@ function countEntries(scrollArea) {
   return getEntryKind(scrollArea).countEntries(scrollArea);
 }
 
-// For example "7 rows", "1 line" or, with labelPrefix "new ", "3 new lines".
-function formatEntriesLabel(entryCount, entryKind, labelPrefix = "") {
-  const entryName = entryCount === 1 ? entryKind.singularName : entryKind.pluralName;
-  return `${entryCount} ${labelPrefix}${entryName}`;
+function countTableBodyRows(progressArea) {
+  return progressArea.querySelectorAll("tbody tr").length;
 }
 
-function countUnseenNewEntries(scrollArea) {
-  // Never negative, also not if a replaced progress table had fewer rows.
-  return Math.max(0, countEntries(scrollArea) - seenEntryCounts[scrollArea.id]);
+function countLogLines(logArea) {
+  return logArea.children.length;
 }
 
-function hasUnseenNewEntries(scrollArea) {
-  return countUnseenNewEntries(scrollArea) > 0;
+// the scroll box around the area does not scroll, so its shadow stays under the heading
+function updateScrolledShadow(scrollArea) {
+  const scrollBox = scrollArea.parentElement;
+  scrollBox.classList.toggle(SCROLLED_CLASS, isScrolledDownFromTop(scrollArea));
+}
+
+function isScrolledDownFromTop(scrollArea) {
+  return scrollArea.scrollTop > 0;
 }
 
 function markEntriesAsSeen(scrollArea) {
   seenEntryCounts[scrollArea.id] = countEntries(scrollArea);
 }
 
-function findHeadingCountElement(scrollArea) {
-  return document.getElementById(scrollArea.id + COUNT_ID_SUFFIX);
+function updateNewEntriesButton(scrollArea) {
+  const newEntriesButton = findNewEntriesButton(scrollArea);
+  const unseenEntryCount = countUnseenNewEntries(scrollArea);
+  newEntriesButton.hidden = unseenEntryCount === 0;
+  newEntriesButton.textContent = `▼ ${formatEntriesLabel(scrollArea, unseenEntryCount, "new ")}`;
 }
 
 function findNewEntriesButton(scrollArea) {
   return document.getElementById(scrollArea.id + NEW_ENTRIES_ID_SUFFIX);
 }
 
-// The count in the heading, for example "(7 rows)".
-function setHeadingText(scrollArea) {
-  const countElement = findHeadingCountElement(scrollArea);
-  if (!countElement) return;
-  countElement.textContent = `(${formatEntriesLabel(countEntries(scrollArea), getEntryKind(scrollArea))})`;
+// a replaced progress table can have fewer rows than were seen
+function countUnseenNewEntries(scrollArea) {
+  return Math.max(0, countEntries(scrollArea) - seenEntryCounts[scrollArea.id]);
 }
 
-// The shadow under the heading shows that there are entries above the visible part.
-// It is drawn by the CSS on the scroll box, which does not scroll itself, so the
-// shadow stays in place under the heading.
-function updateScrolledShadow(scrollArea) {
-  const scrollBox = scrollArea.parentElement;
-  scrollBox.classList.toggle(SCROLLED_CLASS, isScrolledDownFromTop(scrollArea));
+function appendLogLine(lineText) {
+  const logArea = findScrollArea(LOG_ELEMENT_ID);
+  const logLine = createLogLine(lineText);
+  updateAndFollowBottom(logArea, () => logArea.appendChild(logLine));
 }
 
-// The button, for example "▼ 3 new lines", is shown only while there are unseen entries.
-function updateNewEntriesButton(scrollArea) {
-  const button = findNewEntriesButton(scrollArea);
-  if (!button) return;
-  button.hidden = !hasUnseenNewEntries(scrollArea);
-  button.textContent = `▼ ${formatEntriesLabel(countUnseenNewEntries(scrollArea), getEntryKind(scrollArea), "new ")}`;
+function createLogLine(lineText) {
+  const logLine = document.createElement("div");
+  logLine.textContent = lineText;
+  return logLine;
 }
 
-// Bring a scrolling area's indicators up to date after its content or scroll position
-// has changed: the count in its heading, the shadow under the heading, and the
-// "new entries" button. Entries count as seen once the viewer is at the bottom.
-function refreshIndicators(scrollArea) {
-  setHeadingText(scrollArea);
-  updateScrolledShadow(scrollArea);
-  if (isScrolledToBottom(scrollArea)) {
-    markEntriesAsSeen(scrollArea);
+// initStatusView is an entry point function
+function initStatusView() {
+  for (const scrollAreaId of Object.keys(ENTRY_KINDS)) {
+    watchScrolling(findScrollArea(scrollAreaId));
   }
-  updateNewEntriesButton(scrollArea);
+  browser.runtime.onMessage.addListener(handleStatusViewMessage);
+  return requestCurrentProgress();
 }
 
-// Apply an update to a scrolling area and keep showing its bottom, unless the viewer
-// has scrolled up to read something: then the view stays where it is, and the new
-// entries are counted on the "new entries" button.
-function updateAndFollowBottom(scrollArea, applyUpdate) {
-  const wasAtBottom = isScrolledToBottom(scrollArea);
-  applyUpdate();
-  if (wasAtBottom) {
-    scrollToBottom(scrollArea);
-  }
+function watchScrolling(scrollArea) {
+  scrollArea.addEventListener("scroll", () => refreshIndicators(scrollArea));
+  findNewEntriesButton(scrollArea).addEventListener("click", () => jumpToBottom(scrollArea));
   refreshIndicators(scrollArea);
 }
 
@@ -161,78 +188,28 @@ function jumpToBottom(scrollArea) {
   refreshIndicators(scrollArea);
 }
 
-// Keep the indicators up to date while the viewer scrolls, and let the "new entries"
-// button jump back to the bottom.
-function watchScrolling(scrollArea) {
-  scrollArea.addEventListener("scroll", () => refreshIndicators(scrollArea));
-  const button = findNewEntriesButton(scrollArea);
-  if (button) {
-    button.addEventListener("click", () => jumpToBottom(scrollArea));
-  }
-  refreshIndicators(scrollArea);
-}
-
-function replaceProgressTable(tableHtml) {
-  const progressArea = document.getElementById(PROGRESS_ELEMENT_ID);
-  if (!progressArea) return;
-  const parsedTable = new DOMParser().parseFromString(tableHtml, "text/html");
-  updateAndFollowBottom(progressArea, () => progressArea.replaceChildren(...parsedTable.body.childNodes));
-}
-
-function appendLogLine(lineText) {
-  const logArea = document.getElementById(LOG_ELEMENT_ID);
-  if (!logArea) return;
-  const logLine = document.createElement("div");
-  logLine.textContent = lineText;
-  updateAndFollowBottom(logArea, () => logArea.appendChild(logLine));
-}
-
-function handleStatusViewMessage(statusViewMessage) {
-  if (statusViewMessage?.type === "progress-update") {
-    replaceProgressTable(statusViewMessage.html);
-  } else if (statusViewMessage?.type === "status") {
-    appendLogLine(statusViewMessage.text);
-  }
-}
-
-// Pull-on-open: ask the background for the table as it is now, so a freshly
-// (re)opened tab does not stay empty until the next recording call.
+// a reopened status tab shows the current table without waiting for the next update;
+// without an answer from the background, the table stays empty
 function requestCurrentProgress() {
-  return browser.runtime.sendMessage({ type: "get-progress" })
-    .then((progressResponse) => {
-      if (progressResponse?.html) replaceProgressTable(progressResponse.html);
-    })
+  return browser.runtime.sendMessage({ type: PROGRESS_REQUEST_MESSAGE_TYPE })
+    .then(showReceivedProgressTable)
     .catch(() => {});
 }
 
-function initStatusView() {
-  for (const scrollAreaId of Object.keys(ENTRY_KINDS)) {
-    const scrollArea = document.getElementById(scrollAreaId);
-    if (scrollArea) watchScrolling(scrollArea);
+function showReceivedProgressTable(progressResponse) {
+  if (progressResponse?.html) {
+    replaceProgressTable(progressResponse.html);
   }
-  browser.runtime.onMessage.addListener(handleStatusViewMessage);
-  return requestCurrentProgress();
 }
 
 /* istanbul ignore next */
 if (typeof module !== "undefined") {
   module.exports = {
-    STATUS_VIEW_PAGE,
-    PROGRESS_ELEMENT_ID,
-    LOG_ELEMENT_ID,
+    STATUS_VIEW_PAGE, PROGRESS_ELEMENT_ID, LOG_ELEMENT_ID, COUNT_ID_SUFFIX, NEW_ENTRIES_ID_SUFFIX, SCROLLED_CLASS,
     SCROLL_BOTTOM_TOLERANCE_PX,
-    COUNT_ID_SUFFIX,
-    NEW_ENTRIES_ID_SUFFIX,
-    SCROLLED_CLASS,
-    openOrFocusStatusTab,
-    replaceProgressTable,
-    appendLogLine,
-    handleStatusViewMessage,
-    requestCurrentProgress,
-    initStatusView,
+    openOrFocusStatusTab, handleStatusViewMessage, initStatusView,
   };
 }
-
 /* istanbul ignore next */
 if (typeof document !== "undefined" && document.getElementById(PROGRESS_ELEMENT_ID)) {
   initStatusView();

@@ -1,6 +1,6 @@
 # Release 3.0 features missing from the current code
 
-The pre-release [v3.0](https://github.com/escience-tmsr/browser-plugins/releases/tag/v3.0) of the default extension (2026-09-29, from the branch `progress_csv`) contained code that never reached `main`. The code was written just before a demo at the end of September and its pull requests were closed without merging on 2026-10-20.
+The pre-release [v3.0](https://github.com/escience-tmsr/browser-plugins/releases/tag/v3.0) of the Firefox extension (2026-09-29, from the branch `progress_csv`) contained code that never reached `main`. The code was written just before a demo at the end of September and its pull requests were closed without merging on 2026-10-20.
 
 The progress table of `visualize_progress_plan.md` (PRs #7–#11) is in the current code. Everything that v3.0 added on top of it is missing: 17 commits in seven features, with about 2,000 changed lines. The tag `v3.0` and the old branches are still on GitHub, but the code predates the Clean Code refactoring, so the features will be written anew rather than merged.
 

@@ -3,11 +3,11 @@
 > **Note:** this is the original plan, written before the code existed. The code has since
 > changed names and structure, for example `progress.js` became `progress-table.js` and
 > `background.js` became `background-listeners.js`. The current behaviour is described in
-> [default/README.md](../default/README.md).
+> [firefox/README.md](../firefox/README.md).
 
 We want to add a live progress table to the TMSR browser extension. It will mirror
 the existing `doi_downloader/progress.py` + `progress_browser.py` from the `doi-downloader`
-`visualize_progress` branch, adapted to the `default` browser extension. This document is
+`visualize_progress` branch, adapted to the Firefox browser extension. This document is
 step 1 of that process: a plan only, without any code. Steps 2+ below are meant to land as 
 separate, independently reviewable PRs (one branch/PR per step, smallest-diff-first — see 
 the breakup below).
@@ -114,43 +114,43 @@ the popup closes.
 
 ## 5. Files to change (existing)
 
-- `default/manifest.json` — add `src/progress.js` to `background.scripts`; register
+- `firefox/manifest.json` — add `src/progress.js` to `background.scripts`; register
   `status-view.html`/`src/status-view.js` (background page, not a content script).
-- `default/background.js` — hold the progress recorder singleton, call `record*` at the points
+- `firefox/background.js` — hold the progress recorder singleton, call `record*` at the points
   listed in the stage table above, push an updated render to the status tab after each
   event, open/focus the status tab on `startJob`.
-- `default/src/background.functions.js` — add recording calls to `armCaptureBase` and
+- `firefox/src/background.functions.js` — add recording calls to `armCaptureBase` and
   `failCapture` (capture stage, `recordPdfCapture`/`recordPdfDownload`), and to `startJob`:
   seed a placeholder page-load row and a timeout that marks it a failure if `maybeRunJob`
   never confirms (see section 3).
-- `default/src/content.functions.js` — add recording calls to `maybeRunJob` (page-load
+- `firefox/src/content.functions.js` — add recording calls to `maybeRunJob` (page-load
   stage, `recordPublisherPageAccess` — also cancels `startJob`'s pending timeout) and
   `performAction`/`findElementByPhrase` (link-search stage, `recordPdfLinkFound`); needs a new
   message type since these run in the content-script context, not the background, where
   the progress recorder singleton actually lives.
-- `default/popup.html` / `default/popup.js` — add an "Open status table" affordance
+- `firefox/popup.html` / `firefox/popup.js` — add an "Open status table" affordance
   (button or auto-open on first `Process DOI` click), analogous to `show_progress=True`.
-- `default/tests/background.test.js`, `default/tests/content.test.js` — extend for the
+- `firefox/tests/background.test.js`, `firefox/tests/content.test.js` — extend for the
   new recording-call sites.
-- `default/README.md` — document the status tab in Usage (mirrors the
+- `firefox/README.md` — document the status tab in Usage (mirrors the
   `docs/writing_a_plugin.md` diff on the Python side).
 
 ## 6. New files
 
-- `default/src/progress.js` — progress recorder + HTML renderer, direct analog of `progress.py`:
+- `firefox/src/progress.js` — progress recorder + HTML renderer, direct analog of `progress.py`:
   status constants, a row store keyed by `` `${doi}#${pageCounter}` ``, `record*`
   functions, `toHtml()`.
-- `default/status-view.html` — the dedicated tab's HTML shell: the progress table plus
+- `firefox/status-view.html` — the dedicated tab's HTML shell: the progress table plus
   the narration log panel from section 2 (analog of the page Playwright drives — here
   it's a real extension page instead).
-- `default/src/status-view.js` — listens for both `runtime.onMessage` message types
+- `firefox/src/status-view.js` — listens for both `runtime.onMessage` message types
   (`progress-update` replaces the table content, `status` appends to the log panel);
   analog of `progress_browser.py`'s `BrowserView.update()`, minus the browser-launching
   part since it's already running inside a real tab, plus the log-panel subscription
   from section 2.
-- `default/tests/progress.test.js` — unit tests for the progress recorder/renderer (analog of
+- `firefox/tests/progress.test.js` — unit tests for the progress recorder/renderer (analog of
   `test_progress.py`).
-- `default/tests/status-view.test.js` — tests for the view's message listeners, both
+- `firefox/tests/status-view.test.js` — tests for the view's message listeners, both
   the table-replacing and the log-appending one (analog of `test_progress_browser.py`).
 
 ## 7. Sketch of new functions/data structures (provisional — can be its own follow-up doc)

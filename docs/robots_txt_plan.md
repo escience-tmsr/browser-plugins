@@ -1,6 +1,6 @@
 # Respect robots.txt in the TMSR browser extension: A Plan
 
-The `default` browser extension visits web sites on the user's behalf: it opens the DOI
+The Firefox browser extension visits web sites on the user's behalf: it opens the DOI
 page, follows the publisher's redirect, follows a PDF link or clicks a download button,
 and captures the PDF. It never checks the sites' `robots.txt` files. The `doi-downloader`
 project does (`doi_downloader/lib.py`, `robot_access_allowed`), following the policy
@@ -172,24 +172,24 @@ As found in the Firefox tests of the first version:
 
 ## 6. Files to change (existing)
 
-- `default/manifest.json`: add `src/robots-txt.js` to `background.scripts`, before
+- `firefox/manifest.json`: add `src/robots-txt.js` to `background.scripts`, before
   `src/background.functions.js`. The permissions it needs are already there.
-- `default/background-listeners.js`: register the `onBeforeRequest` guard.
-- `default/src/background.functions.js`: the guard's work (find the job's tab, ask
+- `firefox/background-listeners.js`: register the `onBeforeRequest` guard.
+- `firefox/src/background.functions.js`: the guard's work (find the job's tab, ask
   `checkRobotsAccess`, record the block); `openDoiPageInBackgroundTab` opens
   `about:blank` first.
-- `default/tests/background-listeners.test.js`, `default/tests/background.test.js`: tests
+- `firefox/tests/background-listeners.test.js`, `firefox/tests/background.test.js`: tests
   for the guard, the recording of blocks and the new order in `startJob`.
 
 The README and `aidecl.yaml` are updated in their own PRs after the code (section 8).
 
 ## 7. New files
 
-- `default/src/robots-txt.js`: the parser, the matcher, `checkRobotsAccess` and the
+- `firefox/src/robots-txt.js`: the parser, the matcher, `checkRobotsAccess` and the
   cache. Its top-level names must differ from those of the other background scripts,
   which share one global scope: the first version failed in Firefox because it declared
   a constant `exported` that `progress.js` also declared.
-- `default/tests/robots-txt.test.js`: tests of the parser and matcher (the RFC 9309
+- `firefox/tests/robots-txt.test.js`: tests of the parser and matcher (the RFC 9309
   examples, wildcards, ties, percent-encoding, several `*` groups, no `*` group, the
   doi-downloader difference of section 2), and of fetching and caching with a mocked
   `fetch` (200, an HTML page with status 200, 404, 429, 500, network error, timeout,
@@ -207,7 +207,7 @@ One PR per step, each built on the previous one, starting from the `integration`
    site whose robots.txt disallows the PDF (ScienceDirect, DOI
    10.1016/j.artint.2021.103535), a redirect into a disallowed path, a button that leads
    to a disallowed address, and a job that still starts at doi.org (section 9).
-4. `default/README.md`: the robots.txt check, including that the extension skips sites
+4. `firefox/README.md`: the robots.txt check, including that the extension skips sites
    whose robots.txt server fails.
 5. `aidecl.yaml`.
 

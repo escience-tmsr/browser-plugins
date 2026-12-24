@@ -1,6 +1,6 @@
 # TMSR DOI Downloader
 
-This browser extension reads a DOI and tries to download the PDF of the paper associated with the DOI. The advantage of using the extension is that paper PDFs can be retrieved semi-automatically when the browser user has gained access rights to the papers via another tab in the browser. The extension is in the folder `default` because it was not developed with a specific target website in mind. PDFs of papers will be stored in a session folder in the user's `Downloads` directory. 
+This browser extension reads a DOI and tries to download the PDF of the paper associated with the DOI. The advantage of using the extension is that paper PDFs can be retrieved semi-automatically when the browser user has gained access rights to the papers via another tab in the browser. The extension is in the folder `firefox` because it is made for the Firefox web browser. PDFs of papers will be stored in a session folder in the user's `Downloads` directory. 
 
 ## Usage
 
@@ -12,7 +12,7 @@ The browser extension was developed for and tested in the [Firefox](https://www.
 2. Open [about:debugging](about:debugging) in the address bar of Firefox
 3. Click on `This Firefox` in the left menu
 4. Click on the button `Load Temporary Add-on`
-5. Open the extension's file `manifest.json`, it should be available from your computer disk together with the other files from this directory, file path: browser-plugins/default/manifest.json
+5. Open the extension's file `manifest.json`, it should be available from your computer disk together with the other files from this directory, file path: browser-plugins/firefox/manifest.json
 
 Instead of downloading the repository, you can download the file `tmsr-doi-downloader-4.3.zip` of [release 4.3](https://github.com/escience-tmsr/browser-plugins/releases/tag/v4.3) in step 1, and open that file in step 5. A temporary add-on stays installed until Firefox is closed.
 
@@ -115,7 +115,7 @@ The extension was compared to [Zotero](https://www.zotero.org/) (version 8.0.4) 
 
 ## Running the tests
 
-The extension's unit tests use [Jest](https://jestjs.io) and require [Node.js](https://nodejs.org). Run them from this directory (default):
+The extension's unit tests use [Jest](https://jestjs.io) and require [Node.js](https://nodejs.org). Run them from this directory (firefox):
 
 ```bash
 npm install             # first time only
